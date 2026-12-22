@@ -18,7 +18,13 @@ jobs:
     env:
       PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object names, which actions/checkout cannot fetch; clone with git instead.
+      - name: Check out
+        shell: bash
+        env:
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: git clone --depth 1 --branch "$REF" "https://github.com/$REPO.git" .
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
