@@ -1,0 +1,2 @@
+# The ImProc this server runs. This one line is the pin; change it here and nowhere else.
+improc-microscopy[all] @ git+https://github.com/reillyperovich/ImProc@a7fa472077494968eeda88eb8bbc22c19e34fca3

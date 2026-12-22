@@ -1,0 +1,66 @@
+import hashlib
+import json
+import os
+import sys
+
+from . import __version__
+
+TEMPLATE = """\
+# stand-in template
+sources:
+  - '<data-root>'
+output_root: '<output-root>'
+work_dir: '<output-root>/_pipeline'
+config_dir: '<folder for sessions.csv>'
+timezone: '<iana-time-zone>'
+convert:
+  compression: zlib
+"""
+
+
+def sha256(path):
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def main(argv):
+    if argv == ["--version"]:
+        print(f"ImProc {__version__}")
+        return 0
+    if len(argv) == 4 and argv[:2] == ["templates", "lmproc"] and argv[2] == "--out":
+        if os.path.exists(argv[3]):
+            print(f"{argv[3]} exists", file=sys.stderr)
+            return 2
+        with open(argv[3], "w", encoding="utf8") as fh:
+            fh.write(TEMPLATE)
+        return 0
+    if argv and argv[0] == "verify" and len(argv) >= 2:
+        target = argv[1]
+        if os.path.isfile(target):
+            manifests = [target]
+        else:
+            manifests = [os.path.join(d, "improc_manifest.json") for d, _, files in os.walk(target)
+                         if "improc_manifest.json" in files]
+        if not manifests:
+            print("no manifest", file=sys.stderr)
+            return 2
+        bad = 0
+        for manifest in manifests:
+            with open(manifest, encoding="utf8") as fh:
+                listed = json.load(fh)["files"]
+            for rel, digest in listed.items():
+                path = os.path.join(os.path.dirname(manifest), rel)
+                if not os.path.isfile(path):
+                    print(f"MISSING {rel}")
+                    bad += 1
+                elif sha256(path) != digest:
+                    print(f"DIFFERS {rel}")
+                    bad += 1
+        print(f"{bad} problems")
+        return 1 if bad else 0
+    print("usage", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
