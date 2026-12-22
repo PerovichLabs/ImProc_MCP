@@ -2,13 +2,19 @@
 """
 improc_mcp._runjob -- runs one ImProc command and records how it ended.
 
-    python -m improc_mcp._runjob <job folder>
+    python -m improc_mcp._runjob <job folder> [--hold]
 
 Started by the server, detached from it, so that a conversion of several hours does not end when the client
-closes the server. Reads <job folder>/job.json (keys: command, env), runs the command with its output in
-<job folder>/console.txt, rewrites <job folder>/heartbeat every second while the command runs, stops the command
-when <job folder>/cancel appears, and at the end writes <job folder>/exit.json (exit_code, ended_utc, cancelled).
-The exit code is the one of the ImProc command, unchanged.
+closes the server. Reads <job folder>/job.json (keys: command, env, lock_file), runs the command with its output
+in <job folder>/console.txt, rewrites <job folder>/heartbeat every second while the command runs, stops the
+command when <job folder>/cancel appears, and at the end writes <job folder>/exit.json (exit_code, ended_utc,
+cancelled). The exit code is the one of the ImProc command, unchanged.
+
+lock_file: a file this process keeps locked (an operating-system lock, gone with the process) for as long as the
+command runs, so that no second command is started on the same work_dir. If it is locked already, nothing is run.
+
+--hold: wait for the line "go" on standard input before anything else, and do nothing if it does not come. The
+server uses it to check where the process landed before it lets it run.
 """
 from __future__ import annotations
 
@@ -26,6 +32,53 @@ def write_json_atomic(path: str, obj) -> None:
     with open(tmp, "w", encoding="utf8") as fh:
         json.dump(obj, fh, indent=1)
     os.replace(tmp, path)
+
+
+LOCK_NAME = ".improc_mcp_job.lock.tmp"     # a name ImProc leaves out of its run manifests (.<name>.tmp)
+_LOCK_BYTE = 1 << 30                       # Windows locks one byte far behind the text, which stays readable
+
+
+def take_lock(path: str):
+    """Open `path` and lock it without waiting. The open file, or None if another process holds the lock."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, _LOCK_BYTE, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def lock_text(path: str) -> str:
+    """What the holder of the lock wrote about itself."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(1000).decode("utf8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def release_lock(fd, path: str) -> None:
+    try:
+        os.close(fd)                       # closing gives the lock up
+        os.remove(path)
+    except OSError:
+        pass                               # another run has taken it meanwhile, or the folder is gone
+
+
+def write_exit(folder: str, record: dict) -> None:
+    for _ in range(30):                    # the last thing known about the job: worth trying for a while
+        try:
+            write_json_atomic(os.path.join(folder, "exit.json"), record)
+            return
+        except OSError:
+            time.sleep(1.0)
 
 
 def utc_now() -> str:
@@ -55,41 +108,75 @@ def stop_tree(proc: subprocess.Popen) -> None:
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1:
-        print("usage: python -m improc_mcp._runjob <job folder>", file=sys.stderr)
+    if len(argv) not in (1, 2) or argv[1:] not in ([], ["--hold"]):
+        print("usage: python -m improc_mcp._runjob <job folder> [--hold]", file=sys.stderr)
         return 2
     folder = argv[0]
+    if len(argv) == 2 and sys.stdin.readline().strip() != "go":
+        return 0
     with open(os.path.join(folder, "job.json"), encoding="utf8") as fh:
         job = json.load(fh)
     env = dict(os.environ)
     env.update(job.get("env") or {})
     heartbeat, cancel = os.path.join(folder, "heartbeat"), os.path.join(folder, "cancel")
-    cancelled, error = False, None
-    with open(os.path.join(folder, "console.txt"), "ab") as console:
-        try:
-            proc = subprocess.Popen(job["command"], cwd=folder, env=env, stdin=subprocess.DEVNULL,
-                                    stdout=console, stderr=subprocess.STDOUT,
-                                    start_new_session=(os.name != "nt"))
-        except OSError as err:
-            write_json_atomic(os.path.join(folder, "exit.json"),
-                              {"exit_code": None, "ended_utc": utc_now(), "cancelled": False,
-                               "error": f"the command could not be started: {err}"})
-            return 2
-        while True:
-            with open(heartbeat, "w", encoding="utf8") as fh:
-                fh.write(utc_now())
+    record = {"exit_code": None, "ended_utc": None, "cancelled": False, "error": None}
+    lock_file, lock, proc = job.get("lock_file"), None, None
+    try:
+        if lock_file:
+            os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+            lock = take_lock(lock_file)
+            if lock is None:
+                record["error"] = (f"nothing was run: another run holds {lock_file} "
+                                   f"({lock_text(lock_file) or 'no details'})")
+                return 2
+            os.ftruncate(lock, 0)
+            os.lseek(lock, 0, os.SEEK_SET)
+            os.write(lock, f"job {job.get('job_id')}, process {os.getpid()}, since {utc_now()}\n".encode("utf8"))
+        with open(os.path.join(folder, "console.txt"), "ab") as console:
             try:
-                proc.wait(timeout=1.0)
-                break
-            except subprocess.TimeoutExpired:
-                pass
-            if not cancelled and os.path.exists(cancel):
-                cancelled = True
-                stop_tree(proc)
-        code = proc.returncode
-    write_json_atomic(os.path.join(folder, "exit.json"),
-                      {"exit_code": code, "ended_utc": utc_now(), "cancelled": cancelled, "error": error})
-    return 0
+                # on POSIX the command inherits the lock: it stays taken while the command or anything it
+                # started is alive, even if this process is not
+                proc = subprocess.Popen(job["command"], cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                                        stdout=console, stderr=subprocess.STDOUT,
+                                        start_new_session=(os.name != "nt"),
+                                        pass_fds=(lock,) if lock is not None and os.name != "nt" else ())
+            except OSError as err:
+                record["error"] = f"the command could not be started: {err}"
+                return 2
+            problems = 0
+            while True:
+                # neither a heartbeat that cannot be written nor a cancel file that cannot be looked at may
+                # end this loop: the command goes on, and its exit code must still be recorded
+                try:
+                    with open(heartbeat, "w", encoding="utf8") as fh:
+                        fh.write(utc_now())
+                except OSError as err:
+                    problems += 1
+                    record["heartbeat_problems"] = {"count": problems, "last": str(err)}
+                try:
+                    proc.wait(timeout=1.0)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                try:
+                    if not record["cancelled"] and os.path.exists(cancel):
+                        record["cancelled"] = True
+                        stop_tree(proc)
+                except OSError:
+                    record["cancelled"] = False        # not stopped: look again in a second
+            record["exit_code"] = proc.returncode
+        return 0
+    except BaseException as err:
+        record["error"] = f"the process that watched the command ended early: {type(err).__name__}: {err}"
+        raise
+    finally:
+        if proc is not None and proc.poll() is None:
+            record["error"] = (f"{record['error']}; the command (process {proc.pid}) was still running, its exit "
+                               "code is not known")
+        record["ended_utc"] = utc_now()
+        write_exit(folder, record)
+        if lock is not None:
+            release_lock(lock, lock_file)
 
 
 if __name__ == "__main__":

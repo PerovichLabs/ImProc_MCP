@@ -43,6 +43,84 @@ def read_tail(path: str, lines: int, start: int = 0, max_bytes: int = 400_000) -
     return text[-lines:]
 
 
+BREAKAWAY, WMI, CHILD, SESSION = "breakaway", "wmi", "child", "session"
+# Windows: a client may hold this server in a Job Object that ends every process in it when the client closes
+# (the MCP Python SDK does). The runner is therefore started outside that job: first with the breakaway flag
+# (refused unless the job allows it), then through WMI (the process is then created by the WMI service, not by
+# this server), and only if both fail as an ordinary child process, which the job record then says.
+START_METHODS = (BREAKAWAY, WMI, CHILD) if os.name == "nt" else (SESSION,)
+CHILD_TEXT = ("this job could not be started outside the process group of the client: it ends, without an exit "
+              "code, if the client that started this server is closed before the job has ended")
+
+_WMI_SCRIPT = (
+    "$e = @(); foreach ($d in [Environment]::GetEnvironmentVariables().GetEnumerator()) "
+    "{ if ($d.Key -notlike 'IMPROC_MCP_START_*') { $e += ($d.Key + '=' + $d.Value) } }; "
+    "$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly "
+    "-Property @{ShowWindow=[uint16]0; EnvironmentVariables=[string[]]$e}; "
+    "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
+    "@{CommandLine=$env:IMPROC_MCP_START_COMMAND; CurrentDirectory=$env:IMPROC_MCP_START_FOLDER; "
+    "ProcessStartupInformation=$s}; "
+    "Write-Output ('IMPROC_MCP_STARTED ' + $r.ReturnValue + ' ' + $r.ProcessId)")
+
+
+def _popen(runner: list, folder: str, **flags) -> subprocess.Popen:
+    return subprocess.Popen(runner, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, close_fds=True, **flags)
+
+
+def _in_a_job(handle) -> bool:
+    """Is the process in any Job Object? If that cannot be asked, yes: the start is then not trusted."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.IsProcessInJob.argtypes = (wintypes.HANDLE, wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL))
+    kernel32.IsProcessInJob.restype = wintypes.BOOL
+    result = wintypes.BOOL()
+    if not kernel32.IsProcessInJob(int(handle), None, ctypes.byref(result)):
+        return True
+    return bool(result.value)
+
+
+def _start_breakaway(runner: list, folder: str) -> None:
+    """The breakaway flag gives no error where only some of the nested jobs allow it, so the runner is held
+    back until it is seen to be in no job at all."""
+    proc = subprocess.Popen(runner + ["--hold"], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, close_fds=True,
+                            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+                            | subprocess.CREATE_BREAKAWAY_FROM_JOB)
+    try:
+        if _in_a_job(proc._handle):
+            raise OSError("the process is still in a Job Object")
+        proc.stdin.write(b"go\n")
+    finally:
+        proc.stdin.close()                 # without "go" the runner ends and has done nothing
+
+def _start_wmi(runner: list, folder: str) -> None:
+    """Win32_Process.Create with the environment of this server (a process made by WMI does not inherit it)."""
+    shell = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0",
+                         "powershell.exe")
+    env = dict(os.environ, IMPROC_MCP_START_COMMAND=subprocess.list2cmdline(runner),
+               IMPROC_MCP_START_FOLDER=folder)
+    run = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", _WMI_SCRIPT], env=env,
+                         capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+                         creationflags=subprocess.CREATE_NO_WINDOW)
+    line = next((ln for ln in run.stdout.splitlines() if ln.startswith("IMPROC_MCP_STARTED ")), None)
+    if line is None or line.split()[1] != "0":
+        raise OSError(f"Win32_Process.Create did not start the process: "
+                      f"{line or (run.stderr or run.stdout).strip()[-500:]}")
+
+
+def _start_child(runner: list, folder: str) -> None:
+    _popen(runner, folder, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
+
+
+def _start_session(runner: list, folder: str) -> None:
+    _popen(runner, folder, start_new_session=True)
+
+
+_START = {BREAKAWAY: _start_breakaway, WMI: _start_wmi, CHILD: _start_child, SESSION: _start_session}
+
+
 class JobStore:
     """One folder per job under `state_dir`. The folder is the only state: a server that is started again finds
     the jobs of the server before it."""
@@ -66,18 +144,25 @@ class JobStore:
         os.makedirs(folder)
         job = {"job_id": job_id, "kind": kind, "command": [str(c) for c in command], "started_utc": utc_now(),
                "env": {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}, **details}
-        write_json_atomic(os.path.join(folder, "job.json"), job)
-        flags = {}
-        if os.name == "nt":
-            flags["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-        else:
-            flags["start_new_session"] = True
         # by file, not by -m: the runner needs nothing but the standard library, and no PYTHONPATH is set that
         # the ImProc command would inherit
-        runner = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_runjob.py")
-        subprocess.Popen([sys.executable, runner, folder], cwd=folder,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         close_fds=True, **flags)
+        runner = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_runjob.py"), folder]
+        problems = []
+        for method in START_METHODS:
+            # written before each attempt: the runner reads job.json as soon as it runs
+            note = dict(problems=problems) if problems else {}
+            if method == CHILD and os.name == "nt":
+                note["warning"] = CHILD_TEXT
+            write_json_atomic(os.path.join(folder, "job.json"), {**job, "start": {"method": method, **note}})
+            try:
+                _START[method](runner, folder)
+                break
+            except (OSError, subprocess.SubprocessError) as err:
+                problems.append(f"{method}: {err}")
+        else:
+            write_json_atomic(os.path.join(folder, "exit.json"),
+                              {"exit_code": None, "ended_utc": utc_now(), "cancelled": False,
+                               "error": "the job could not be started: " + "; ".join(problems)})
         return self.get(job_id)
 
     def get(self, job_id: str) -> dict:
@@ -93,8 +178,9 @@ class JobStore:
                 end = json.load(fh)
             job.update(state=CANCELLED if end.get("cancelled") else FINISHED, exit_code=end.get("exit_code"),
                        ended_utc=end.get("ended_utc"))
-            if end.get("error"):
-                job["error"] = end["error"]
+            for key in ("error", "heartbeat_problems"):
+                if end.get(key):
+                    job[key] = end[key]
             return job
         beat = os.path.join(folder, "heartbeat")
         last = os.path.getmtime(beat if os.path.isfile(beat) else os.path.join(folder, "job.json"))

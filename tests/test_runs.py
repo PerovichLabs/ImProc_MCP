@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 import time
 
 import pytest
@@ -23,6 +25,8 @@ def test_environment(site, monkeypatch):
 
 def test_environment_without_improc(site, monkeypatch):
     monkeypatch.delenv("PYTHONPATH")
+    if subprocess.run([sys.executable, "-c", "import lmproc"], capture_output=True).returncode == 0:
+        pytest.skip("ImProc is installed in this environment")
     env = site.api.environment()
     assert not env["ok"] and env["improc_version"] is None and not env["java_and_bioformats_present"]
 

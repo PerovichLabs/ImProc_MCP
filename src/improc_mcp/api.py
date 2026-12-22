@@ -22,11 +22,15 @@ import time
 import yaml
 
 from . import IMPROC_VERSION, __version__, records
+from ._runjob import LOCK_NAME, lock_text, take_lock
 from .jobs import FINISHED, RUNNING, JobError, JobStore, read_tail
 from .roots import OutsideRoots, Roots
 
 MAX_WAIT = 50.0            # seconds one tool call waits for a job at most; clients time a call out near one minute
 MAX_ROWS = 500
+REPORT_STEP = ("summary.json and conversion_log.csv are written by the report step, which has not run for this "
+               "configuration (the default steps are catalog,convert). Run improc_convert with "
+               "steps that include report, or read what=series_status, which needs only the conversion records")
 
 PIPELINE_CODES = {
     0: "every requested step ran and no item failed",
@@ -126,8 +130,17 @@ class Api:
                         and os.path.normcase(os.path.realpath(job["work_dir"])) == key):
                     raise Refused(f"job {job['job_id']} ({job['kind']}) is still running on work_dir {work_dir}; "
                                   "wait for it, or cancel it")
+            # the process that runs a command holds this lock for as long as the command runs; it also covers
+            # a job this server shows as lost while its command goes on
+            lock_file = os.path.join(work_dir, LOCK_NAME)
+            if os.path.isfile(lock_file):
+                lock = take_lock(lock_file)
+                if lock is None:
+                    raise Refused(f"a run is still going on in work_dir {work_dir} "
+                                  f"({lock_text(lock_file) or 'no details'}); wait for it, or cancel it")
+                os.close(lock)
             log = os.path.join(work_dir, "run.log")
-            details.update(work_dir=work_dir, run_log=log,
+            details.update(work_dir=work_dir, lock_file=lock_file, run_log=log,
                            run_log_offset=os.path.getsize(log) if os.path.isfile(log) else 0)
         job = self.jobs.start(kind, command, details)
         return self.job_result(job["job_id"], wait_seconds=wait_seconds)
@@ -139,7 +152,7 @@ class Api:
         if state == RUNNING:
             out["exit_code_meaning"] = "still running: no result yet"
         elif state == FINISHED:
-            out["exit_code_meaning"] = meaning(kind, code)
+            out["exit_code_meaning"] = meaning(kind, code) if code is not None else job.get("error", "")
         elif state == "cancelled":
             out["exit_code_meaning"] = ("cancelled on request; failed. Series that were in work count as failed "
                                         "and are converted again by the next run")
@@ -382,6 +395,8 @@ class Api:
             return out
         if what == "summary":
             path = os.path.join(reports, "summary.json")
+            if not os.path.isfile(path):
+                raise records.RecordError(f"{path} does not exist: {REPORT_STEP}")
             return {"file": path, "summary": records.read_json(path),
                     "note": "written by the report step: it describes the state when that step last ran"}
         if what == "series_status":
@@ -410,6 +425,8 @@ class Api:
                 path = os.path.join(reports, name)
             elif what == "conversion_log":
                 path = os.path.join(reports, "conversion_log.csv")
+                if not os.path.isfile(path):
+                    raise records.RecordError(f"{path} does not exist: {REPORT_STEP}")
             else:
                 path = os.path.join(work, what + ".csv")
             return records.read_table(path, offset, limit)

@@ -37,7 +37,8 @@ describe a run with another exit code, a cancelled run or a lost run as successf
 - A series is converted and verified only if its record has status "ok" (verified: true). A file on disk without \
 that record is not a converted series.
 - A conversion takes minutes to hours. A tool call returns after wait_seconds at the latest with state "running"; \
-ask again later. A running job goes on when this server is closed.
+ask again later. A running job goes on when this server or its client is closed (its record says under \"start\" if \
+it could not be started that way).
 - All paths are absolute and must lie inside the root folders this server was started with.
 """
 
@@ -78,8 +79,12 @@ def build(api: Api) -> MCPServer:
                              match: str | None = None, match_base: str | None = None, limit: int | None = None,
                              force: bool = False, wait_seconds: float = 20) -> dict:
         """Start a conversion (python -m lmproc --config ... --steps ...) in the background and return its job.
-        steps: comma-separated from catalog, convert, render, analyse, report. jobs: series converted at the
-        same time (memory use is jobs times that of one). match / match_base / limit restrict the series, as
+        steps: comma-separated from catalog, convert, render, analyse, report. The default writes no
+        reports/summary.json and no reports/conversion_log.csv: the report step writes them.
+        jobs: source files converted at the same time, each in its own process with its own Java virtual
+        machine (ImProc's --jobs; workers = the smaller of jobs and the number of files). It does not split
+        the series of one file: one file with many series uses one worker whatever jobs is. Memory use is that
+        of one conversion times the number of workers. match / match_base / limit restrict the series, as
         ImProc's options --match, --match-base, --limit do. force converts again what is already converted.
         A run that is started again skips the series already verified. Exit code 1 means at least one series
         failed: read which with improc_read_records what=series_status."""
@@ -105,7 +110,8 @@ def build(api: Api) -> MCPServer:
     async def improc_qa(config_file: str, match: str | None = None, match_base: str | None = None,
                         limit: int | None = None, wait_seconds: float = 20) -> dict:
         """Run ImProc's check of a full run (python -m lmproc.tools.qa_full_run): was every series in scope
-        converted and analysed. It needs the render, analyse and report steps to have run. Returns a job."""
+        converted and analysed. It is meant for a run of the steps catalog, convert, render, analyse; the report
+        step is not needed. Returns a job."""
         return await call(api.qa, config_file, match, match_base, limit, wait_seconds)
 
     @mcp.tool()
@@ -140,7 +146,8 @@ def build(api: Api) -> MCPServer:
         series_status (per series to convert: status of its conversion.json, verified true only for "ok";
           name = one status to list, for example FAILED_VERIFICATION or NO_RECORD);
         series_record (name = out_base: the <base>.conversion.json; full=true adds the per-plane lists);
-        summary (reports/summary.json); conversion_log (reports/conversion_log.csv);
+        summary (reports/summary.json); conversion_log (reports/conversion_log.csv): both are written by the
+          report step only, not by the default steps catalog,convert of improc_convert;
         catalog_files; catalog_series; run_log (last `limit` lines); run_config (run_config.used.yaml);
         reports (file list); report_table (name = a .csv in reports).
         Tables are returned as written, `limit` rows from `offset` (500 rows at most)."""

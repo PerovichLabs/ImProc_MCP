@@ -75,3 +75,27 @@ def test_through_the_protocol(site):
                 assert refused.is_error and "outside the folders" in refused.content[0].text
 
     anyio.run(talk)
+
+def test_job_goes_on_when_the_client_is_closed(site):
+    """A client may end every process it started when it closes (the SDK's client does on Windows)."""
+    site.source("a", ["s1", "s2", "s3", "s4"])
+    site.configure(fake_sleep=2)
+    params = StdioServerParameters(command=sys.executable, env=dict(os.environ),
+                                   args=["-m", "improc_mcp", "--root", site.root, "--state-dir", site.state])
+
+    async def talk():
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                run = content(await session.call_tool("improc_convert", {"config_file": site.config,
+                                                                         "wait_seconds": 1}))
+                assert run["state"] == "running" and run["start"]["method"] != "child"
+                return run["job_id"]
+
+    job_id = anyio.run(talk)
+    # the client and the server are closed; the job is read as a server started later reads it
+    end = site.api.job_result(job_id, wait_seconds=50)
+    if end["state"] == "running":
+        end = site.api.job_result(job_id, wait_seconds=50)
+    assert end["state"] == "finished" and end["exit_code"] == 0 and end["ok"] is True
+    assert end["series"]["verified_ok"] == 4
