@@ -9,6 +9,7 @@ folders, so every later test also reads what an earlier server left.
 
 Every statement about a conversion is taken from what ImProc wrote: its exit code and its conversion records.
 """
+import datetime as dt
 import hashlib
 import json
 import os
@@ -155,6 +156,10 @@ def test_catalog(real):
 
     job, files, series, status = real.talk(work)
     print(show(series["rows"]))
+    # how long the first start took (the creation time of console.txt is the start of the runner on Windows)
+    print("seconds from the start to the first output file:",
+          round(os.path.getctime(job["console_file"])
+                - dt.datetime.fromisoformat(job["started_utc"]).timestamp(), 1))
     assert job["state"] == "finished" and job["exit_code"] == 0 and job["ok"] is True
     assert job["kind"] == "catalog" and job["start"]["method"] != "child"
     assert files["rows_total"] == 1
@@ -230,7 +235,7 @@ def test_read_records(real):
     assert os.path.normcase(os.path.realpath(content["source"])) == os.path.normcase(real.source)
     assert len(json.dumps(read["full"]["record_content"])) >= len(json.dumps(content))
     # ImProc was installed from a clone at the tag, so its records name the commit
-    commit = content["git_commit"]
+    commit = content["versions"]["git_commit"]
     assert commit and IMPROC_COMMIT.startswith(commit), f"the record names commit {commit!r}"
     log = "\n".join(read["run_log"]["last_lines"])
     assert f"lmproc {IMPROC_VERSION} git {commit}" in log

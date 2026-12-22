@@ -182,11 +182,24 @@ def test_lost_job_is_failed(site):
     with open(os.path.join(folder, "job.json"), "w", encoding="utf8") as fh:
         json.dump({"job_id": "20000101-000000-abcdef", "kind": "convert", "command": ["x"],
                    "started_utc": "2000-01-01T00:00:00+00:00"}, fh)
-    old = time.time() - jobs_module.HEARTBEAT_MAX_AGE - 60
+    # a start may be slow: without a first heartbeat the job is not given up after the heartbeat time
+    slow = time.time() - jobs_module.HEARTBEAT_MAX_AGE - 60
+    os.utime(os.path.join(folder, "job.json"), (slow, slow))
+    job = site.api.job_status("20000101-000000-abcdef")
+    assert job["state"] == "running" and "has not reported yet" in job["note"]
+
+    old = time.time() - jobs_module.START_MAX_AGE - 60
     os.utime(os.path.join(folder, "job.json"), (old, old))
     job = site.api.job_result("20000101-000000-abcdef", wait_seconds=0)
     assert job["state"] == "lost" and job["ok"] is False and job["exit_code"] is None
     assert "treat the run as failed" in job["exit_code_meaning"]
+
+    # with a heartbeat, the heartbeat time counts, however new job.json is
+    os.utime(os.path.join(folder, "job.json"))
+    with open(os.path.join(folder, "heartbeat"), "w", encoding="utf8") as fh:
+        fh.write("x")
+    os.utime(os.path.join(folder, "heartbeat"), (slow, slow))
+    assert site.api.job_status("20000101-000000-abcdef")["state"] == "lost"
 
 
 def test_unknown_job(site):

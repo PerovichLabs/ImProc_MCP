@@ -15,6 +15,11 @@ from ._runjob import utc_now, write_json_atomic
 
 JOB_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 HEARTBEAT_MAX_AGE = 30.0            # seconds without a heartbeat after which a job without exit.json is "lost"
+# seconds a started job may take to write its first heartbeat. The start itself can be slow: on Windows it goes
+# through PowerShell and the WMI service, and a virus scanner reads every program on its first run
+START_MAX_AGE = 300.0
+NOT_YET_TEXT = ("the process that runs ImProc has not reported yet; if it does not within "
+                f"{int(START_MAX_AGE)} s of the start, the job is shown as lost")
 
 RUNNING, FINISHED, CANCELLED, LOST = "running", "finished", "cancelled", "lost"
 
@@ -183,8 +188,13 @@ class JobStore:
                     job[key] = end[key]
             return job
         beat = os.path.join(folder, "heartbeat")
-        last = os.path.getmtime(beat if os.path.isfile(beat) else os.path.join(folder, "job.json"))
-        if time.time() - last <= HEARTBEAT_MAX_AGE:
+        if os.path.isfile(beat):
+            alive = time.time() - os.path.getmtime(beat) <= HEARTBEAT_MAX_AGE
+        else:
+            alive = time.time() - os.path.getmtime(os.path.join(folder, "job.json")) <= START_MAX_AGE
+            if alive:
+                job["note"] = NOT_YET_TEXT
+        if alive:
             job.update(state=RUNNING, exit_code=None)
         else:
             job.update(state=LOST, exit_code=None, error=LOST_TEXT)

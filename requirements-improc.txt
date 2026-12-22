@@ -1,3 +1,4 @@
-# The ImProc this server is for: release 1.3.0, tag v1.3.0. Once it is on PyPI this line can read
-# improc-microscopy[all]==1.3.0. The README install names the same tag (git clone --branch v1.3.0).
-improc-microscopy[all] @ git+https://github.com/reillyperovich/ImProc@v1.3.0
+# The ImProc this server is for: release 1.3.0 (tag v1.3.0 on GitHub, the same code on PyPI).
+# This file is the install without a clone: ImProc then records no commit (run.log reads "git None").
+# The README install, a clone at the tag with an editable install, records the commit and is the tested route.
+improc-microscopy[all]==1.3.0

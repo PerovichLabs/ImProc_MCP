@@ -49,11 +49,16 @@ micromamba run -p <prefix> python -m pip install .\ImProc_MCP
 `<prefix>` is the folder the environment is made in. The server is then `<prefix>\Scripts\improc-mcp.exe`
 (`<prefix>/bin/improc-mcp` on Linux), and the commands below are run as `micromamba run -p <prefix> ...`.
 
-Without a clone of ImProc: `python -m pip install --no-deps -r requirements-improc.txt` in the environment
-installs the same tag from GitHub into the environment's packages. ImProc then cannot tell its commit:
-`run.log` reads `lmproc 1.3.0 git None` and the conversion records hold no commit. Use this only where that is
-acceptable. The ImProc version is named in two places, the `--branch v1.3.0` above and the one line of
+The clone at the tag is the route this server is tested with, and the one to use for work whose records must
+name the code that made them. ImProc 1.3.0 is also on PyPI as `improc-microscopy==1.3.0`, the same code as the
+tag: `python -m pip install --no-deps -r requirements-improc.txt` in the environment installs it without a
+clone. ImProc then cannot tell its commit: `run.log` reads `lmproc 1.3.0 git None` and the conversion records
+hold no commit (the version, 1.3.0, is still recorded). Use this only where that is acceptable. The conda
+environment is needed either way, and its file `environment-lmproc.yml` comes from the ImProc repository at
+the tag. The ImProc version is named in two places, the `--branch v1.3.0` above and the one line of
 `requirements-improc.txt`.
+
+ImProc reads its commit with `git`, so `git` must be found on the `PATH` the server is started with.
 
 Check the installation:
 
@@ -84,8 +89,12 @@ started. One exception: the path of an `analysis_config` named in a configuratio
 
 ### Client configuration
 
-For a client that reads a `mcpServers` block (path of the environment's `improc-mcp` as installed on your
-computer):
+The client starts the environment's `improc-mcp` by its full path; nothing is activated. In the examples,
+replace the path of the program and the roots by those on your computer.
+
+**Claude Desktop.** Open Settings, Developer, Edit Config, or edit the file `claude_desktop_config.json`
+(`%APPDATA%\Claude\` on Windows, `~/Library/Application Support/Claude/` on macOS), and close and start Claude
+Desktop again:
 
 ```json
 {
@@ -98,9 +107,36 @@ computer):
 }
 ```
 
-On Linux the command is `<conda>/envs/lmproc/bin/improc-mcp`; for an environment made with `-p <prefix>` it is
-`<prefix>\Scripts\improc-mcp.exe` or `<prefix>/bin/improc-mcp`. The server speaks MCP over standard input and
-output; it opens no network port.
+Backslashes are doubled in JSON. On Linux and macOS the command is `<conda>/envs/lmproc/bin/improc-mcp`; for an
+environment made with `-p <prefix>` it is `<prefix>\Scripts\improc-mcp.exe` or `<prefix>/bin/improc-mcp`.
+Other clients that read a `mcpServers` block take the same entry.
+
+**Any stdio client.** The server speaks MCP over standard input and output and opens no network port, so a
+client needs only the command and its arguments. With the MCP Python SDK:
+
+```python
+import anyio
+from mcp import ClientSession, StdioServerParameters, stdio_client
+
+server = StdioServerParameters(
+    command=r"C:\miniforge3\envs\lmproc\Scripts\improc-mcp.exe",
+    args=["--root", r"D:\microscopy", "--state-dir", r"D:\microscopy\_improc_mcp_jobs"],
+)
+
+async def main():
+    async with stdio_client(server) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool("improc_environment", {})
+            print(result.content[0].text)
+
+anyio.run(main)
+```
+
+The same command line works in the MCP Inspector
+(`npx @modelcontextprotocol/inspector C:\miniforge3\envs\lmproc\Scripts\improc-mcp.exe --root D:\microscopy`).
+The continuous integration of this repository starts the server in this way, with the SDK client and without an
+activated environment. Claude Desktop itself has not been tested with this server.
 
 A client starts this program by its path. The environment is not activated, and a client built on the MCP SDK
 passes on only a few environment variables (on Windows among them `PATH`, `TEMP`, `USERPROFILE`, `APPDATA` and
@@ -147,7 +183,9 @@ with `improc_job_status` or `improc_job_result`.
   as `lost` but its command still runs. A run of ImProc started by hand, without this server, is not seen. On
   Windows the lock ends with the process that watches the command, on Linux and macOS with the command itself.
 - States: `running`, `finished` (with ImProc's exit code), `cancelled`, `lost` (ended without an exit code, for
-  example because the computer was shut down; treat it as failed).
+  example because the computer was shut down; treat it as failed). A job is `lost` when the process that
+  watches its command has not reported for 30 s, or has not reported at all 300 s after the start (a first
+  start on Windows can take a minute).
 - A run that is started again skips the series ImProc already verified, as ImProc does.
 
 ### Exit codes
@@ -187,6 +225,24 @@ Python without ImProc, is skipped there). They run the server against a stand-in
 made-up files. They test this server: the root check, the jobs, the reading of records and the pass-through of
 exit codes. They do not test ImProc and they read no vendor file. Continuous integration runs them on Linux and
 Windows.
+
+One more set of tests, `tests/test_real_improc.py`, runs the server against the real ImProc 1.3.0 with Java and
+Bio-Formats. It is skipped unless `IMPROC_MCP_REAL_SERVER` holds the path of the `improc-mcp` of an environment
+installed as above:
+
+```bat
+set IMPROC_MCP_REAL_SERVER=C:\miniforge3\envs\lmproc\Scripts\improc-mcp.exe
+python -m pytest -v tests\test_real_improc.py
+```
+
+It fetches one small public Leica file (2 MB, from the test files of the
+[readlif](https://github.com/Arcadia-Science/readlif) project, checked by its SHA-256; set
+`IMPROC_MCP_REAL_SOURCE` to a copy of the file to use that instead) and drives the server through the MCP SDK
+client: environment, new configuration, catalogue, conversion, job status and result, the records, the check of
+the output folder and of one series, a changed output file, the cancelling of a running job, and a job that
+goes on after the client is closed. Continuous integration runs it on Linux and Windows, in an environment
+built with micromamba from ImProc's `environment-lmproc.yml` at the tag `v1.3.0`. This is one small file of one
+vendor format on a hosted runner; it does not replace a test on a workstation with real data.
 
 ## Licence
 
