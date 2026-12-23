@@ -255,6 +255,10 @@ made-up files. They test this server: the root check, the jobs, the reading of r
 exit codes. They do not test ImProc and they read no vendor file. Continuous integration runs them on Linux and
 Windows.
 
+pytest keeps the folders of its last three runs: after the tests about 8 MB remain in the user's temporary
+folder (`pytest-of-<user>`). To have them in a folder of your choice, which you can then delete, run
+`python -m pytest --basetemp=<folder>` (pytest empties that folder at the start).
+
 One more set of tests, `tests/test_real_improc.py`, runs the server against the real ImProc 1.3.1 with Java and
 Bio-Formats. It is skipped unless `IMPROC_MCP_REAL_SERVER` holds the path of the `improc-mcp` of an environment
 installed as above:
@@ -275,26 +279,40 @@ vendor format on a hosted runner; it does not replace a test on a workstation wi
 
 ### Tested and not tested
 
-The server's code was last tested on a Windows workstation at commit
-`ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`, with ImProc 1.3.0 (tag `v1.3.0`), real public
-vendor files and the MCP Python SDK client; every step passed. [RELEASE_NOTES_0.1.0.md](RELEASE_NOTES_0.1.0.md)
-says what was run, and lists every later change to the server's code.
+The server's code was tested on Windows workstations at two commits; every step passed both times.
+[RELEASE_NOTES_0.1.0.md](RELEASE_NOTES_0.1.0.md) says what was run, and lists every later change to the
+server's code.
 
-The changes for ImProc 1.3.1 came after that commit (see
-[Incomplete and marked source files](#incomplete-and-marked-source-files), `improc_check_sources`, and the
-`_failed` and `_superseded` folders). They were tested against the tests' stand-in for ImProc only: not on a
-workstation, and not with a real source file that is incomplete, ends in zeros or was not closed.
+- `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`, with ImProc 1.3.0 (tag `v1.3.0`), real
+  public vendor files and the MCP Python SDK client.
+- `38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800`, with the Python code of ImProc 1.3.1, on
+  two workstations: a job goes on after the client closes, a source file that is cut short is reported as
+  incomplete and not as a crash, "ends in zeros" is not shown as a plain success, and replaced sources and
+  superseded files are reported.
+
+Two changes came after the second commit and were tested against the tests' stand-in for ImProc only: the
+counts of a job that is still running (they leave out the records of earlier runs), and the naming of source
+files that the catalogue could not open (`unreadable_source_files`).
 
 Not tested:
 
-- the changes for ImProc 1.3.1, on a workstation or with real marked or incomplete source files;
-- desktop client applications (Claude Desktop, the MCP Inspector and others);
+- the two changes named above, on a workstation;
+- a desktop client application (Claude Desktop, the MCP Inspector and others);
+- a drive letter that was mapped in another logon session than the one the server runs in;
+- a symbolic link that leads out of the root, on Windows (the test is skipped where the user has no right to
+  make symbolic links; a junction that leads out is tested and refused);
+- a `.vsi` file whose `.ets` pixel file is cut short, through the server (ImProc's catalogue calls such a file
+  "unreadable"; see below);
 - Windows where WMI process creation is forbidden by policy;
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
 - the install from PyPI (`requirements-improc.txt`);
 - macOS;
-- a drive that was mapped in another session than the one the server runs in;
 - a conversion through a junction, or from a configuration that holds paths in the `\\?\` form.
+
+A source file that ImProc's catalogue cannot open is listed in `catalog_files.csv` with `file_class`
+`unreadable`, and the catalogue step ends with exit code 1; there is no status `REFUSED_INCOMPLETE_SOURCE` for
+it. The answer of the job and `improc_read_records` (`what=overview`) then name these files under
+`unreadable_source_files`. A file that is cut short can be the cause: run `improc_check_sources` on them.
 
 ## Licence
 

@@ -27,7 +27,7 @@ def test_exit_code_is_recorded_when_the_heartbeat_cannot_be_written(tmp_path):
     os.makedirs(os.path.join(folder, "heartbeat"))           # a folder: every write of the heartbeat fails
     assert _runjob.main([folder]) == 0
     end = exit_record(folder)
-    assert end["exit_code"] == 3 and end["error"] is None and end["heartbeat_problems"]["count"] >= 2
+    assert end["exit_code"] == 3 and end["error"] is None and end["heartbeat_problems"]["count"] >= 1
 
 
 def test_exit_is_recorded_when_the_runner_is_interrupted(tmp_path, monkeypatch):

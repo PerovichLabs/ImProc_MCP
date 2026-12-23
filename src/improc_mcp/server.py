@@ -44,6 +44,11 @@ with the files the microscope saved.
 - Status REFUSED_INCOMPLETE_SOURCE ("source_check.incomplete") means the source file is cut short and ImProc \
 refused it. Say that the source file is incomplete and must be copied again; do not call it a crash or a failed \
 conversion, and do not advise running it again unchanged.
+- When an answer holds "unreadable_source_files", ImProc's catalogue could not open those vendor files (exit code \
+1) and converted none of their series. Name the files; a file that is cut short can be the cause, so run \
+improc_check_sources on them.
+- While a job is running, "series" counts only the conversion records written since it started; \
+"records_of_earlier_runs" are not results of this job.
 - A conversion takes minutes to hours. A tool call returns after wait_seconds at the latest with state "running"; \
 ask again later. A running job goes on when this server or its client is closed (its record says under \"start\" if \
 it could not be started that way).
@@ -152,7 +157,8 @@ def build(api: Api) -> MCPServer:
         """Wait up to wait_seconds (50 at most) for a job to end, then return its state, exit code, the meaning
         of the exit code, the last lines of its output and, for a conversion, the count of series by the status
         in their conversion records, plain_success, and source_check when a source file is incomplete or
-        marked (status ok, planes can be missing)."""
+        marked (status ok, planes can be missing). While the job runs, the count leaves out the records of
+        earlier runs. unreadable_source_files names vendor files that the catalogue could not open."""
         return await call(api.job_result, job_id, wait_seconds, tail_lines)
 
     @mcp.tool()

@@ -4,6 +4,7 @@ marked "ends in zeros" or "not closed" is converted with status ok and must not 
 failed outputs lie in _failed and replaced files in _superseded; the check of source files as a tool.
 """
 import os
+import time
 
 import pytest
 
@@ -271,3 +272,44 @@ def test_unknown_what_names_the_new_values(site):
     site.configure()
     with pytest.raises(Refused, match="failed_outputs"):
         site.api.read_records(site.config, "nothing")
+
+
+# ---------------------------------------------------------------- a job that is running again; unreadable files
+def test_running_job_counts_only_its_own_records(site):
+    site.source("a", ["s1", "s2", "s3"])
+    site.configure(fake_sleep=4)
+    first = site.api.convert(site.config, wait_seconds=WAIT)
+    assert first["ok"] and first["series"]["verified_ok"] == 3
+    assert "records_of_earlier_runs" not in first["series"]
+
+    time.sleep(2)                     # the times in the records are in whole seconds
+    again = site.api.convert(site.config, force=True, wait_seconds=0)
+    try:
+        assert again["state"] == "running"
+        series = again["series"]
+        assert series["to_convert"] == 3 and series["verified_ok"] < 3
+        assert series["verified_ok"] + series["records_of_earlier_runs"].get("ok", 0) == 3
+        assert "still running" in series["note"] and "earlier" in series["note"]
+    finally:
+        done = site.api.job_result(again["job_id"], wait_seconds=WAIT)
+    assert done["state"] == "finished" and done["series"]["verified_ok"] == 3
+    assert "records_of_earlier_runs" not in done["series"] and "earlier runs" in done["series"]["note"]
+
+
+def test_unreadable_source_files_are_named(site):
+    site.source("a", ["s1"])
+    with open(os.path.join(site.data, "cut.fake"), "w", encoding="utf8") as fh:
+        fh.write("[{")
+    site.configure()
+    run = site.api.catalog(site.config, wait_seconds=WAIT)
+    assert run["state"] == "finished" and run["exit_code"] == 1 and run["ok"] is False
+    listed = run["unreadable_source_files"]
+    assert listed["source_files_total"] == 1 and listed["source_files"][0]["path"].endswith("cut.fake")
+    assert listed["source_files"][0]["reason"] and "improc_check_sources" in listed["meaning"]
+    text = run["exit_code_meaning"]
+    assert "UNREADABLE SOURCE FILES" in text and "cut.fake" in text and "improc_check_sources" in text
+    assert site.api.read_records(site.config)["unreadable_source_files"]["source_files_total"] == 1
+
+    os.remove(os.path.join(site.data, "cut.fake"))
+    clean = site.api.catalog(site.config, wait_seconds=WAIT)
+    assert clean["ok"] and "unreadable_source_files" not in clean and "UNREADABLE" not in clean["exit_code_meaning"]

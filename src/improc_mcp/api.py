@@ -175,11 +175,25 @@ class Api:
             except (records.RecordError, OSError) as err:
                 out["series"] = {"unknown": str(err)}
             else:
-                series = records.count_status(entries)
-                series["note"] = ("counted now from the conversion records of every series the catalogue marks "
-                                  "to convert (not only those this run selected); verified_ok = records with "
-                                  "status \"ok\"")
-                bad = [e for e in entries if not e["verified"] and e["status"] != records.NO_RECORD]
+                if state == RUNNING:
+                    # records of earlier runs are not results of this job: they are counted apart until it ends
+                    since = records.started(job.get("started_utc"))
+                    mine = [e for e in entries if records.written_since(e, since)]
+                    series = records.count_status(mine)
+                    series["to_convert"] = len(entries)
+                    series["records_of_earlier_runs"] = records.count_status(
+                        [e for e in entries if e not in mine and e["status"] != records.NO_RECORD])["by_status"]
+                    series["note"] = ("the job is still running: verified_ok, not_verified and by_status count "
+                                      "only the conversion records written since this job started; "
+                                      "records_of_earlier_runs counts the older ones, which this job may still "
+                                      "replace; to_convert = every series the catalogue marks to convert")
+                else:
+                    mine = entries
+                    series = records.count_status(entries)
+                    series["note"] = ("counted now from the conversion records of every series the catalogue "
+                                      "marks to convert (not only those this run selected, and including "
+                                      "records of earlier runs); verified_ok = records with status \"ok\"")
+                bad = [e for e in mine if not e["verified"] and e["status"] != records.NO_RECORD]
                 series["failed_records"] = bad[:20]
                 series["failed_records_total"] = len(bad)
                 out["series"] = series
@@ -194,6 +208,17 @@ class Api:
                     out["exit_code_meaning"] += (". NOT A PLAIN SUCCESS: " + check["to_look_at"]["meaning"]
                                                  + " (see source_check.to_look_at)")
                 out["plain_success"] = out["ok"] and not check
+            unreadable = records.unreadable_sources(job["work_dir"])
+            if unreadable:
+                out["unreadable_source_files"] = unreadable
+                if state == FINISHED and code == 1:
+                    names = ", ".join(str(f["path"]) for f in unreadable["source_files"][:5])
+                    out["exit_code_meaning"] += (
+                        f". UNREADABLE SOURCE FILES: the catalogue could not open "
+                        f"{unreadable['source_files_total']} vendor file(s) ({names}"
+                        + (", ..." if unreadable["source_files_total"] > 5 else "")
+                        + "). A file that is cut short can be the cause: run improc_check_sources on them "
+                          "(see unreadable_source_files)")
         return out
 
     # ------------------------------------------------------------------ environment
@@ -421,6 +446,9 @@ class Api:
             files.update({"reports/" + n: os.path.isfile(os.path.join(reports, n))
                           for n in ("summary.json", "conversion_log.csv")})
             out = {"work_dir": work, "files_present": files}
+            unreadable = records.unreadable_sources(work)
+            if unreadable:
+                out["unreadable_source_files"] = unreadable
             if files["catalog_series.csv"]:
                 entries = records.series_status(work, self.roots)
                 out["series"] = records.count_status(entries)

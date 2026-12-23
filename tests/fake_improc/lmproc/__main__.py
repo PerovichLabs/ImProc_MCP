@@ -72,13 +72,17 @@ def need_java():
 
 
 def catalog(cfg, work):
-    rows = []
+    rows, unreadable = [], {}
     for src in cfg["sources"]:
         for folder, _, files in sorted(os.walk(src)):
             for name in sorted(f for f in files if f.endswith(".fake")):
                 path = os.path.join(folder, name)
-                with open(path, encoding="utf8") as fh:
-                    listed = json.load(fh)
+                try:
+                    with open(path, encoding="utf8") as fh:
+                        listed = json.load(fh)
+                except ValueError as err:          # as a vendor file that Bio-Formats cannot open
+                    unreadable[path] = repr(err)[:300]
+                    continue
                 session = os.path.join(cfg["output_root"], os.path.splitext(name)[0])
                 for i, series in enumerate(listed):
                     base = f"{os.path.splitext(name)[0]}_{series['name']}"
@@ -92,10 +96,16 @@ def catalog(cfg, work):
         writer.writerows(rows)
     with open(os.path.join(work, "catalog_files.csv"), "w", encoding="utf8", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["path", "n_series"])
+        writer.writerow(["path", "n_series", "file_class", "reason"])
         for path in sorted({r["path"] for r in rows}):
-            writer.writerow([path, sum(r["path"] == path for r in rows)])
+            writer.writerow([path, sum(r["path"] == path for r in rows), "container", ""])
+        for path, reason in unreadable.items():
+            writer.writerow([path, 0, "unreadable", reason])
     log(work, f"catalog: {len(rows)} series")
+    if unreadable:
+        log(work, f"catalog: FAILED: {len(unreadable)} vendor file(s) could not be opened (catalog_files.csv, "
+                  "file_class unreadable)")
+    return len(unreadable)
 
 
 def convert(cfg, work, args):
@@ -277,9 +287,9 @@ def main(argv):
     log(work, f"run: steps {args.steps}, jobs {args.jobs}")
     code = 0
     if "catalog" in steps:
-        catalog(cfg, work)
+        code = 1 if catalog(cfg, work) else 0
     if "convert" in steps:
-        code = convert(cfg, work, args)
+        code = max(code, convert(cfg, work, args))
     if "report" in steps:
         report(work)
     log(work, f"end: exit code {code}")

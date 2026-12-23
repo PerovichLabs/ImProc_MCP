@@ -4,6 +4,7 @@ a series counts as verified only when its own <base>.conversion.json says status
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import json
 import os
 
@@ -32,6 +33,10 @@ MEANINGS = {
 LOOK_AT_TEXT = ("status ok and exit code 0, but not a plain success: ImProc marked the source file of these series "
                 "({marks}). The last planes can be missing or wrong although every check of the conversion passed. "
                 "Compare these files with the ones the microscope saved before the OME-TIFFs are used")
+UNREADABLE_TEXT = ("vendor files that ImProc's catalogue could not open (catalog_files.csv, file_class unreadable; "
+                   "the catalogue step ends with exit code 1 for them and none of their series is converted). A "
+                   "file that is cut short can be the cause, for example a .vsi whose .ets pixel file is "
+                   "incomplete: run improc_check_sources on these files or their folder to see")
 INCOMPLETE_TEXT = ("source files that are incomplete (cut short). ImProc refuses such a file as a whole; this is "
                    "not a crash of the conversion. Copy the files again from where the microscope saved them")
 
@@ -155,6 +160,48 @@ def series_status(work_dir: str, roots) -> list:
                 entry["look_at"] = True                     # verified against the source as it was read; see LOOK_AT
             out.append(entry)
     return out
+
+
+def unreadable_sources(work_dir: str, shown: int = 20) -> dict:
+    """The vendor files that ImProc's catalogue could not open (file_class "unreadable" in catalog_files.csv);
+    {} when there is none or no catalogue. A source file that is cut short can show up here, not as refused."""
+    table = os.path.join(work_dir, "catalog_files.csv")
+    try:
+        with open(table, encoding="utf8", newline="") as fh:
+            rows = [r for r in csv.DictReader(fh) if r.get("file_class") == "unreadable"]
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return {}
+    if not rows:
+        return {}
+    return {"meaning": UNREADABLE_TEXT, "source_files_total": len(rows),
+            "source_files": [{"path": r.get("path"), "reason": (r.get("reason") or "")[:500]}
+                             for r in rows[:shown]]}
+
+
+def started(text) -> float:
+    """started_utc of a job as seconds since 1970; 0 when it cannot be read (every record then counts)."""
+    try:
+        return dt.datetime.fromisoformat(str(text)).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def written_since(entry: dict, since: float) -> bool:
+    """Whether the conversion record of `entry` (of series_status) was written at or after the time `since`
+    (seconds since 1970): by converted_utc of the record, else by the time of the record file."""
+    if entry["status"] in (NO_RECORD, OUTSIDE):
+        return False
+    try:
+        when = dt.datetime.fromisoformat(entry["converted_utc"].replace("Z", "+00:00"))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=dt.timezone.utc)
+        return when.timestamp() >= since
+    except (KeyError, ValueError, AttributeError):
+        pass
+    try:
+        return os.path.getmtime(entry["record"]) >= since
+    except (OSError, TypeError):
+        return False
 
 
 def count_status(entries: list) -> dict:

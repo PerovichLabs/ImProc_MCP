@@ -44,8 +44,11 @@ The tested commit of the server's code is
 (point 4), with ImProc 1.3.0. A later change to the code is listed here, so
 that it can be tested before a release.
 
-Changes to the server's code after that commit, all for ImProc 1.3.1 and
-none of them tested on a workstation (they ran against the stand-in only):
+Changes to the server's code after that commit, all for ImProc 1.3.1. They were
+tested at commit
+`38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800` on two
+Windows workstations with the Python code of ImProc 1.3.1 (every step
+passed), except the two under "After 38e30f01" below:
 
 - `__init__.py`: the server is for ImProc 1.3.1 and refuses to start a run
   with another version.
@@ -63,6 +66,22 @@ none of them tested on a workstation (they ran against the stand-in only):
 - New tool `improc_check_sources`
   (`python -m lmproc.tools.check_sources <paths> [--counts]`, reads only).
 - `server.py`: the tool descriptions and the instructions say the above.
+
+After 38e30f01 (tested against the tests' stand-in for ImProc only, not on a
+workstation):
+
+- `api.py`, `records.py`: while a catalogue or conversion job is running,
+  `series.verified_ok`, `not_verified` and `by_status` count only the
+  conversion records written since the job started; the records of earlier
+  runs are counted apart in `series.records_of_earlier_runs`, and
+  `series.note` says so. After the job has ended the counts are as before
+  (every record), and the note says that they include earlier runs.
+- `api.py`, `records.py`: when `catalog_files.csv` lists files of
+  `file_class` `unreadable`, the answer of the job and
+  `improc_read_records` `what=overview` hold `unreadable_source_files`
+  (paths and reasons) and suggest `improc_check_sources`; with exit code 1,
+  `exit_code_meaning` names them.
+- `server.py`: the tool descriptions and the instructions say this.
 
 1. The server's own tests against a stand-in for ImProc (no Java needed),
    with Python 3.11 and 3.13, and the same tests in ImProc's environment.

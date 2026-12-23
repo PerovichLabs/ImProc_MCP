@@ -26,8 +26,9 @@ SERVER = os.environ.get("IMPROC_MCP_REAL_SERVER")
 pytestmark = pytest.mark.skipif(not SERVER, reason="IMPROC_MCP_REAL_SERVER is not set: no real ImProc to test with")
 
 IMPROC_VERSION = "1.3.1"
-# The commit of the ImProc clone under test (the workflow sets it from the clone at the tag). Without it the
-# test checks only that the records name a commit, and that run.log names the same one.
+# The commit of the ImProc clone under test (the workflow sets it from the clone at the tag); the records must
+# then name it. Without it the records may name any commit, or none (ImProc installed from a wheel: "git None"),
+# and run.log must name the same.
 IMPROC_COMMIT = os.environ.get("IMPROC_MCP_REAL_COMMIT", "")
 
 # A public Leica file (three XZ scans, 2 MB) from the test files of the readlif project (GPL-3.0), fetched at a
@@ -236,10 +237,12 @@ def test_read_records(real):
     assert content["status"] == "ok"
     assert os.path.normcase(os.path.realpath(content["source"])) == os.path.normcase(real.source)
     assert len(json.dumps(read["full"]["record_content"])) >= len(json.dumps(content))
-    # ImProc was installed from a clone at the tag, so its records name the commit
+    # ImProc installed from a clone names its commit in the records; installed from a wheel it names none
     commit = content["versions"]["git_commit"]
-    assert commit and (not IMPROC_COMMIT or IMPROC_COMMIT.startswith(commit)), f"the record names commit {commit!r}"
-    assert len(commit) >= 7 and set(commit) <= set("0123456789abcdef")
+    if IMPROC_COMMIT or commit is not None:
+        assert commit and IMPROC_COMMIT.startswith(commit if IMPROC_COMMIT else ""), \
+            f"the record names commit {commit!r}"
+        assert len(commit) >= 7 and set(commit) <= set("0123456789abcdef")
     log = "\n".join(read["run_log"]["last_lines"])
     assert f"lmproc {IMPROC_VERSION} git {commit}" in log
 
