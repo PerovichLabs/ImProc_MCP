@@ -16,6 +16,7 @@ import sys
 import anyio
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from . import IMPROC_VERSION, __version__
 from .api import Api, Refused
@@ -56,6 +57,16 @@ it could not be started that way).
 """
 
 
+def hints(title: str, read_only: bool, destructive: bool = False, idempotent: bool = False) -> dict:
+    """Title and hints of a tool, for clients that ask a person before a tool runs; they enforce nothing.
+    read_only: no image, output, table or configuration changes (the server's own job record does not count).
+    destructive: something that exists is replaced or stopped, also where ImProc keeps the earlier file in
+    _superseded. open_world is false everywhere: no tool reaches beyond this computer."""
+    return {"title": title, "annotations": ToolAnnotations(
+        title=title, read_only_hint=read_only, destructive_hint=destructive and not read_only,
+        idempotent_hint=idempotent or read_only, open_world_hint=False)}
+
+
 def build(api: Api) -> MCPServer:
     mcp = MCPServer("improc", instructions=INSTRUCTIONS, version=__version__)
 
@@ -65,13 +76,13 @@ def build(api: Api) -> MCPServer:
         except (Refused, OutsideRoots, JobError, RecordError) as err:
             raise ToolError(str(err)) from err
 
-    @mcp.tool()
+    @mcp.tool(**hints("Check the ImProc installation", read_only=True))
     async def improc_environment() -> dict:
         """Versions of this server and of ImProc, the root folders, and whether ImProc's environment has Java
         and Bio-Formats (looked up without starting Java). Call this first."""
         return await call(api.environment)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Write a new run configuration", read_only=False))
     async def improc_new_config(config_file: str, sources: list[str], output_root: str, timezone: str,
                                 work_dir: str | None = None, config_dir: str | None = None) -> dict:
         """Write a new run configuration: ImProc's own template with the five required lines filled in
@@ -80,14 +91,14 @@ def build(api: Api) -> MCPServer:
         microscope computers were set to. output_root must lie outside every source folder."""
         return await call(api.new_config, config_file, sources, output_root, timezone, work_dir, config_dir)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Catalogue the source folders", read_only=False, destructive=True))
     async def improc_catalog(config_file: str, wait_seconds: float = 20) -> dict:
         """Catalogue the source folders of a configuration (python -m lmproc --steps catalog): which files and
         series there are and what a conversion would do with each. Converts nothing. Needs Java and Bio-Formats.
         Returns a job; read the tables with improc_read_records (catalog_files, catalog_series)."""
         return await call(api.catalog, config_file, wait_seconds)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Convert to verified OME-TIFF", read_only=False, destructive=True))
     async def improc_convert(config_file: str, steps: str = "catalog,convert", jobs: int | None = None,
                              match: str | None = None, match_base: str | None = None, limit: int | None = None,
                              force: bool = False, wait_seconds: float = 20) -> dict:
@@ -107,7 +118,7 @@ def build(api: Api) -> MCPServer:
         source_check.to_look_at."""
         return await call(api.convert, config_file, steps, jobs, match, match_base, limit, force, wait_seconds)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Check an output folder against its manifests", read_only=True))
     async def improc_verify_output(target: str, include_superseded: bool = False,
                                    wait_seconds: float = 20) -> dict:
         """Check an output folder (or one improc_manifest.json) against its manifests
@@ -118,7 +129,7 @@ def build(api: Api) -> MCPServer:
         job."""
         return await call(api.verify_output, target, include_superseded, wait_seconds)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Check source files for being complete", read_only=True))
     async def improc_check_sources(paths: list[str], counts: bool = False, wait_seconds: float = 20) -> dict:
         """Check vendor files for being complete, before a conversion
         (python -m lmproc.tools.check_sources <folder or file> ... [--counts]). paths: folders (searched with
@@ -129,7 +140,7 @@ def build(api: Api) -> MCPServer:
         or no vendor file found; 2: nothing was checked. Returns a job."""
         return await call(api.check_sources, paths, counts, wait_seconds)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Check one OME-TIFF against its source", read_only=False))
     async def improc_verify_series(source: str, series: int, ome_tiff: str, out: str,
                                    jvm_heap: str | None = None, wait_seconds: float = 20) -> dict:
         """Check one OME-TIFF against one series (0-based) of a vendor file, plane by plane
@@ -137,7 +148,7 @@ def build(api: Api) -> MCPServer:
         Exit code 0: verified; 1: not verified; 2: nothing was checked. Needs Java and Bio-Formats."""
         return await call(api.verify_series, source, series, ome_tiff, out, jvm_heap, wait_seconds)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Check that a full run is complete", read_only=False, destructive=True))
     async def improc_qa(config_file: str, match: str | None = None, match_base: str | None = None,
                         limit: int | None = None, wait_seconds: float = 20) -> dict:
         """Run ImProc's check of a full run (python -m lmproc.tools.qa_full_run): was every series in scope
@@ -145,14 +156,14 @@ def build(api: Api) -> MCPServer:
         step is not needed (without the tables of analyse it ends NOT VERIFIED with exit code 1). Returns a job."""
         return await call(api.qa, config_file, match, match_base, limit, wait_seconds)
 
-    @mcp.tool()
+    @mcp.tool(**hints("State of a job", read_only=True))
     async def improc_job_status(job_id: str, tail_lines: int = 15) -> dict:
         """State of a job now, without waiting: running, finished (with ImProc's exit code), cancelled, or lost
         (ended without an exit code: failed). With the last lines of the console and of run.log. With more
         than one job at a time, run.log shows the lines of a later file only when the earlier files are done."""
         return await call(api.job_status, job_id, tail_lines)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Wait for a job and read its result", read_only=True))
     async def improc_job_result(job_id: str, wait_seconds: float = 20, tail_lines: int = 40) -> dict:
         """Wait up to wait_seconds (50 at most) for a job to end, then return its state, exit code, the meaning
         of the exit code, the last lines of its output and, for a conversion, the count of series by the status
@@ -161,17 +172,17 @@ def build(api: Api) -> MCPServer:
         earlier runs. unreadable_source_files names vendor files that the catalogue could not open."""
         return await call(api.job_result, job_id, wait_seconds, tail_lines)
 
-    @mcp.tool()
+    @mcp.tool(**hints("List jobs", read_only=True))
     async def improc_list_jobs(limit: int = 20) -> dict:
         """The jobs this server knows, newest first, including those started before it was last closed."""
         return await call(api.list_jobs, limit)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Stop a running job", read_only=False, destructive=True, idempotent=True))
     async def improc_cancel_job(job_id: str) -> dict:
         """Stop a running job. The series in work count as failed and the next run converts them again."""
         return await call(api.cancel_job, job_id)
 
-    @mcp.tool()
+    @mcp.tool(**hints("Read the records of a run", read_only=True))
     async def improc_read_records(config_file: str, what: str = "overview", name: str | None = None,
                                   offset: int = 0, limit: int = 50, full: bool = False) -> dict:
         """Read the records ImProc wrote for the run of a configuration. what:
@@ -188,7 +199,8 @@ def build(api: Api) -> MCPServer:
           report step only, not by the default steps catalog,convert of improc_convert;
         catalog_files; catalog_series; run_log (last `limit` lines); run_config (run_config.used.yaml);
         reports (file list); report_table (name = a .csv in reports).
-        Tables are returned as written, `limit` rows from `offset` (500 rows at most)."""
+        Tables are returned as written, `limit` rows from `offset` (500 at most, and no more than fit into one
+        answer): when the answer holds next_offset, rows are left; ask again with offset=next_offset."""
         return await call(api.read_records, config_file, what, name, offset, limit, full)
 
     return mcp

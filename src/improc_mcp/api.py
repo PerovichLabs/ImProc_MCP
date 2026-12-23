@@ -93,6 +93,10 @@ for key, name in (("bioformats_jar", "find_bioformats_jar"), ("jvm", "find_jvm")
 print("IMPROC_MCP_PROBE " + json.dumps(out))
 """
 
+# ends with 3 when this Python has no ImProc; imports nothing of it
+HAS_IMPROC = ("import importlib.util as u, sys; "
+              "sys.exit(3 if None in (u.find_spec('improc'), u.find_spec('lmproc')) else 0)")
+
 
 class Refused(Exception):
     """The server does not do what was asked (the reason is the message)."""
@@ -111,6 +115,7 @@ class Api:
         self.roots = roots
         self.jobs = JobStore(state_dir)
         self.python = python or sys.executable
+        self.improc_found = False
 
     # ------------------------------------------------------------------ helpers
     def _config(self, config_file: str) -> tuple:
@@ -130,7 +135,24 @@ class Api:
     def _work_dir(self, config_file: str) -> str:
         return os.path.abspath(self._config(config_file)[1]["work_dir"])
 
+    def _needs_improc(self) -> None:
+        """Refuse a run when the chosen Python has no ImProc. Python itself then ends `-m improc verify` with exit
+        code 1, which is also ImProc's code for a file that differs: it must not be read as a result."""
+        if self.improc_found:
+            return
+        try:
+            code = subprocess.run([self.python, "-c", HAS_IMPROC], capture_output=True, timeout=120,
+                                  stdin=subprocess.DEVNULL).returncode
+        except (OSError, subprocess.TimeoutExpired):
+            return                   # not started, or slow: the job then says what happened
+        if code == 3:
+            raise Refused(f"ImProc is not installed for {self.python}; nothing was run or checked. Install ImProc "
+                          f"{IMPROC_VERSION} with its conda environment, and name the Python of that environment in "
+                          "IMPROC_MCP_PYTHON (or --python) if the server runs in another one")
+        self.improc_found = True
+
     def _start(self, kind: str, command: list, wait_seconds: float, work_dir: str | None = None, **details):
+        self._needs_improc()
         if work_dir:
             key = os.path.normcase(os.path.realpath(work_dir))
             for job in self.jobs.list():
@@ -259,6 +281,9 @@ class Api:
             out["consequence"] = ("catalogue, conversion and the check of one series need Java and Bio-Formats "
                                   "and end with exit code 2 without them; the check of an output folder against "
                                   "its manifests and the reading of records work without them")
+        if not probe.get("improc_version"):
+            out["consequence"] = ("nothing can be catalogued, converted or checked without ImProc; only existing "
+                                  "records can be read. Set IMPROC_MCP_PYTHON to the Python of ImProc's environment")
         return out
 
     # ------------------------------------------------------------------ configuration
@@ -477,7 +502,8 @@ class Api:
             check = records.source_check(work, entries)
             if name:
                 entries = [e for e in entries if e["status"] == name]
-            out = {**records.count_status(entries), "offset": offset, "series": entries[offset:offset + limit]}
+            out = records.fit({**records.count_status(entries), "offset": offset,
+                               "series": entries[offset:offset + limit]}, "series", len(entries))
             if check:
                 out["source_check"] = check
             return out
@@ -486,16 +512,17 @@ class Api:
             folders = [os.path.abspath(cfg["output_root"])]
             if what == "superseded":
                 folders.append(work)
-            files = records.set_aside([f for f in folders if os.path.isdir(f)],
-                                      "failed" if what == "failed_outputs" else "superseded", self.roots)
+            files = [f for f in records.set_aside([f for f in folders if os.path.isdir(f)],
+                                                  "failed" if what == "failed_outputs" else "superseded", self.roots)
+                     if os.path.isfile(f)]
             note = ("outputs that did not pass and were set aside by ImProc (tif/_failed/; <base>.FAILED.ome.tif "
                     "up to ImProc 1.3.0). None of them is a converted series"
                     if what == "failed_outputs" else
                     "files that a later run replaced and ImProc kept (folders _superseded). They are not the "
                     "current output; improc_verify_output leaves their manifests out unless include_superseded")
-            return {"folders": folders, "files_total": len(files), "offset": offset, "note": note,
-                    "files": [{"path": f, "bytes": os.path.getsize(f)} for f in files[offset:offset + limit]
-                              if os.path.isfile(f)]}
+            return records.fit({"folders": folders, "files_total": len(files), "offset": offset, "note": note,
+                                "files": [{"path": f, "bytes": os.path.getsize(f)}
+                                          for f in files[offset:offset + limit]]}, "files", len(files))
         if what == "series_record":
             if not name:
                 raise Refused("series_record needs name: the out_base of the series (column of series_status)")

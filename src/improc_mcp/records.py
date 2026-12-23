@@ -83,6 +83,29 @@ def config_paths(cfg: dict, config_file: str) -> list:
     return out
 
 
+# A client passes on an answer of limited length only: Claude Code puts one of more than 25,000 tokens into a file,
+# which a model without file tools cannot open. A row of catalog_series.csv has about 3,400 characters (67 columns).
+MAX_ANSWER_CHARS = 40_000
+
+
+def fit(out: dict, key: str, total: int) -> dict:
+    """`out` with as many of the rows in out[key] as fit into one answer, and where to go on."""
+    rows, used, kept = out[key], 0, 0
+    for row in rows:
+        used += len(json.dumps(row, ensure_ascii=False))
+        if kept and used > MAX_ANSWER_CHARS:
+            break
+        kept += 1
+    out[key] = rows[:kept]
+    out["rows_returned"] = kept
+    nxt = out["offset"] + kept
+    if kept and nxt < total:
+        out["next_offset"] = nxt
+        out["note_rows"] = (f"rows {out['offset']} to {nxt - 1} of {total} (counted from 0): ask again with "
+                            f"offset={nxt} for the next ones")
+    return out
+
+
 def read_table(path: str, offset: int = 0, limit: int = 50) -> dict:
     """Rows of a CSV table as text, exactly as written (no number is parsed)."""
     if not os.path.isfile(path):
@@ -95,7 +118,8 @@ def read_table(path: str, offset: int = 0, limit: int = 50) -> dict:
                 rows.append(row)
             total += 1
         columns = reader.fieldnames or []
-    return {"file": path, "columns": columns, "rows_total": total, "offset": offset, "rows": rows}
+    return fit({"file": path, "columns": columns, "rows_total": total, "offset": offset, "rows": rows}, "rows",
+               total)
 
 
 def read_json(path: str):
