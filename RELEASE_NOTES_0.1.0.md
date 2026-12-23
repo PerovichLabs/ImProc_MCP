@@ -1,7 +1,7 @@
-# ImProc MCP server 0.1.0: release notes (draft)
+# ImProc MCP server 0.1.0: what it holds and what was tested
 
-Not yet released. This file says what version 0.1.0 holds, what has been
-tested and what has not.
+This file was written before the release. The page of the release says what
+was run at the tagged commit itself.
 
 ## What it is
 
@@ -50,8 +50,8 @@ tested at commit
 Windows workstations with the Python code of ImProc 1.3.1 (every step
 passed), except the two under "After 38e30f01" below:
 
-- `__init__.py`: the server is for ImProc 1.3.1 and refuses to start a run
-  with another version.
+- `__init__.py`: the server is for ImProc 1.3.1. `improc_environment` reports
+  another version as a problem; the server does not refuse it.
 - `records.py`, `api.py`: the status `REFUSED_INCOMPLETE_SOURCE` is read and
   explained as an incomplete source file, not as a failed conversion. The
   answer of a catalogue or conversion job holds `source_check` and
@@ -67,8 +67,8 @@ passed), except the two under "After 38e30f01" below:
   (`python -m lmproc.tools.check_sources <paths> [--counts]`, reads only).
 - `server.py`: the tool descriptions and the instructions say the above.
 
-After 38e30f01 (tested against the tests' stand-in for ImProc only, not on a
-workstation):
+After 38e30f01 (tested against the tests' stand-in for ImProc and, on Linux,
+with the real ImProc 1.3.1 on one small Leica file; not on a workstation):
 
 - `api.py`, `records.py`: while a catalogue or conversion job is running,
   `series.verified_ok`, `not_verified` and `by_status` count only the
@@ -87,6 +87,15 @@ workstation):
   (paths and reasons) and suggest `improc_check_sources`; with exit code 1,
   `exit_code_meaning` names them.
 - `server.py`: the tool descriptions and the instructions say this.
+- `api.py`, `records.py`: an answer of `improc_read_records` holds no more
+  rows than about 40,000 characters, and names the next row in `next_offset`.
+  Before, 50 rows of `catalog_series` came to 170,000 characters, which
+  Claude Code does not pass on to a model.
+- `api.py`: when the Python that is to run ImProc has no ImProc, a tool that
+  would run it refuses and says so. Before, `improc_verify_output` and
+  `improc_check_sources` ended with exit code 1, which reads as a failed check.
+- `server.py`: every tool has a title and hints (reads only, may replace,
+  stays on this computer), which clients use to decide when to ask.
 
 1. The server's own tests against a stand-in for ImProc (no Java needed),
    with Python 3.11 and 3.13, and the same tests in ImProc's environment.
@@ -166,9 +175,10 @@ workstation):
 
 ## Not tested
 
-- Desktop client applications. Only the MCP Python SDK client and a plain
-  stdio client were used; Claude Desktop and the MCP Inspector were not run,
-  and the configuration examples in the README follow their documentation.
+- Desktop client applications. The MCP Python SDK client, a plain stdio client
+  and, on Linux, Claude Code 2.1.357 and the MCP Inspector 2.20.0 were used;
+  Claude Desktop, VS Code and Cursor were not run, and their configuration
+  examples follow their documentation.
 - Windows systems where WMI process creation is forbidden by policy. If
   neither the breakaway nor the WMI start works, the job is started as a
   child, `job.json` says so, and the job ends when the client is closed.

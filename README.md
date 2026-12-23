@@ -1,5 +1,7 @@
 # ImProc_MCP
 
+<!-- mcp-name: io.github.PerovichLabs/improc-mcp -->
+
 A [Model Context Protocol](https://modelcontextprotocol.io) server for
 [ImProc](https://github.com/reillyperovich/ImProc) 1.3.1. It lets an MCP client catalogue microscope vendor
 files, convert them to verified OME-TIFF, check the outputs and read the records of a run.
@@ -12,6 +14,13 @@ What the server reports comes from ImProc's exit code and from the records ImPro
 - A series counts as converted only when its `<base>.conversion.json` has status `ok`. A file on disk without
   that record is reported as `NO_RECORD`, not as converted.
 - A job that was cancelled, or that ended without an exit code, is reported as `cancelled` or `lost`.
+
+The server runs on the computer that holds the images and uses only the folders you name. The answers of its
+tools (file names, metadata, tables, log lines; no pixels) go to the client and to the model behind it:
+[SECURITY.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/SECURITY.md) says what is read, written, started and
+shown, and is worth reading before it is used with unpublished work.
+
+By [Reilly Perovich](https://orcid.org/0009-0002-2767-9060). For publications, see [Citation](#citation).
 
 ## Install
 
@@ -27,9 +36,7 @@ conda activate lmproc
 python -m pip install --no-deps -e .
 cd ..
 
-git clone https://github.com/PerovichLabs/ImProc_MCP.git
-cd ImProc_MCP
-python -m pip install .
+python -m pip install improc-mcp==0.1.0
 ```
 
 `--no-deps` keeps the package versions that conda pinned. Keep the ImProc folder: the environment runs ImProc
@@ -42,8 +49,7 @@ With micromamba instead of conda, no environment needs to be activated:
 git clone --branch v1.3.1 --depth 1 https://github.com/reillyperovich/ImProc.git
 micromamba create -p <prefix> -f ImProc\environment-lmproc.yml
 micromamba run -p <prefix> python -m pip install --no-deps -e ImProc
-git clone https://github.com/PerovichLabs/ImProc_MCP.git
-micromamba run -p <prefix> python -m pip install .\ImProc_MCP
+micromamba run -p <prefix> python -m pip install improc-mcp==0.1.0
 ```
 
 `<prefix>` is the folder the environment is made in. The server is then `<prefix>\Scripts\improc-mcp.exe`
@@ -67,9 +73,31 @@ improc-mcp --version
 python -m lmproc --help
 ```
 
-Without the conda environment (pip only) the server starts and the tools that need no Java work
-(`improc_verify_output`, `improc_read_records`, the job tools); a catalogue or conversion then ends with ImProc's
-exit code 2. `improc_environment` says which of Java and Bio-Formats is missing.
+With ImProc installed by pip only, without the conda environment, the server starts and the tools that need no
+Java work (`improc_check_sources`, `improc_verify_output`, `improc_read_records`, the job tools); a catalogue or
+conversion then ends with ImProc's exit code 2. `improc_environment` says which of Java and Bio-Formats is missing.
+
+### The server in an environment of its own
+
+The server may also run in another Python environment than ImProc, which is what a client does that installs it
+from an MCP registry: it runs `uvx improc-mcp@0.1.0 --root FOLDER` (`uvx` comes with
+[uv](https://docs.astral.sh/uv/)). This does not install ImProc, Java or Bio-Formats. Make ImProc's conda
+environment first, as above, and give the full path of its Python in `IMPROC_MCP_PYTHON`:
+
+```json
+{
+  "mcpServers": {
+    "improc": {
+      "command": "uvx",
+      "args": ["improc-mcp@0.1.0", "--root", "D:\\microscopy"],
+      "env": { "IMPROC_MCP_PYTHON": "C:\\miniforge3\\envs\\lmproc\\python.exe" }
+    }
+  }
+}
+```
+
+Without ImProc every tool that would run it answers that it is not installed; no file is reported as checked. This
+arrangement was tested on Linux only.
 
 ## Start
 
@@ -88,12 +116,15 @@ mapped drive letters are resolved, so a link that leads out of a root is refused
 configuration and shows in its answers is the path as it was given (made absolute and normalised): a mapped drive
 letter stays a drive letter. On Windows the prefix `\\?\` (and `\\?\UNC\`) is accepted and removed. The paths inside a
 configuration file (`sources`, `output_root`, `work_dir`, `config_dir`) are checked the same way before ImProc is
-started. One exception: the path of an `analysis_config` named in a configuration is not checked.
+started. Two paths in a configuration are not checked: `analysis_config` and `render.scale_bar.font_path`, each a file
+that ImProc only reads.
 
 ### Client configuration
 
 The client starts the environment's `improc-mcp` by its full path; nothing is activated. In the examples,
 replace the path of the program and the roots by those on your computer.
+[docs/CLIENTS.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/docs/CLIENTS.md) has the steps for Claude Desktop,
+Claude Code, VS Code with GitHub Copilot, Copilot CLI, Cursor, Codex and Gemini CLI, and says which of them were tried.
 
 **Claude Desktop.** Open Settings, Developer, Edit Config, or edit the file `claude_desktop_config.json`
 (`%APPDATA%\Claude\` on Windows, `~/Library/Application Support/Claude/` on macOS), and close and start Claude
@@ -139,7 +170,7 @@ anyio.run(main)
 The same command line works in the MCP Inspector
 (`npx @modelcontextprotocol/inspector C:\miniforge3\envs\lmproc\Scripts\improc-mcp.exe --root D:\microscopy`).
 The continuous integration of this repository starts the server in this way, with the SDK client and without an
-activated environment. Claude Desktop itself has not been tested with this server.
+activated environment.
 
 A client starts this program by its path. The environment is not activated, and a client built on the MCP SDK
 passes on only a few environment variables (on Windows among them `PATH`, `TEMP`, `USERPROFILE`, `APPDATA` and
@@ -238,7 +269,9 @@ them) and leaves out the manifests in `_superseded` unless `include_superseded` 
 - `reports/summary.json` and `reports/conversion_log.csv` are written by ImProc's report step. The default steps
   of `improc_convert` (`catalog,convert`) do not write them; `improc_read_records` with `what=summary` or
   `conversion_log` then says so. `what=series_status` needs only the conversion records.
-- Tables are returned at most 500 rows per call (`offset`, `limit`).
+- Tables are returned at most 500 rows per call (`offset`, `limit`), and no more than about 40,000 characters, because
+  a client does not pass a longer answer to the model. When rows are left, the answer holds `next_offset`: ask again
+  with that `offset`.
 - `improc_read_records` with `what=series_record` leaves out the per-plane lists unless `full=true`.
 
 ## Tests
@@ -280,8 +313,9 @@ vendor format on a hosted runner; it does not replace a test on a workstation wi
 ### Tested and not tested
 
 The server's code was tested on Windows workstations at two commits; every step passed both times.
-[RELEASE_NOTES_0.1.0.md](RELEASE_NOTES_0.1.0.md) says what was run, and lists every later change to the
-server's code.
+[RELEASE_NOTES_0.1.0.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/RELEASE_NOTES_0.1.0.md) says what was
+run, and lists every later change to the server's code. A version is tagged only after its own commit has been tested
+on a workstation; the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) says what was run.
 
 - `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`, with ImProc 1.3.0 (tag `v1.3.0`), real
   public vendor files and the MCP Python SDK client.
@@ -290,15 +324,17 @@ server's code.
   incomplete and not as a crash, "ends in zeros" is not shown as a plain success, and replaced sources and
   superseded files are reported.
 
-Two changes came after the second commit and were tested against the tests' stand-in for ImProc only: the
-counts of a job that is still running (they leave out the records of earlier runs; the times are known to the
-second, and a record of the second in which the job started counts as one of an earlier run), and the naming of source
-files that the catalogue could not open (`unreadable_source_files`).
+Later changes: the counts of a job that is still running (they leave out the records of earlier runs), the naming of
+source files that the catalogue could not open (`unreadable_source_files`), long tables in parts, titles and hints on
+every tool, and the refusal to run anything when ImProc is not installed. They were tested on Linux with the real
+ImProc 1.3.1 on one small Leica file, or against the tests' stand-in for ImProc.
 
-Not tested:
+With Claude Code 2.1.357 on Linux, conversions, a cut source file, a file that ends in zeros and a folder outside the
+roots were tried with two models; each time the model reported what the server had answered.
 
-- the two changes named above, on a workstation;
-- a desktop client application (Claude Desktop, the MCP Inspector and others);
+Not tested, unless the page of the release says otherwise:
+
+- a desktop client application on Windows or macOS (Claude Desktop, VS Code, Cursor and others);
 - a drive letter that was mapped in another logon session than the one the server runs in;
 - a symbolic link that leads out of the root, on Windows (the test is skipped where the user has no right to
   make symbolic links; a junction that leads out is tested and refused);
@@ -315,6 +351,28 @@ A source file that ImProc's catalogue cannot open is listed in `catalog_files.cs
 it. The answer of the job and `improc_read_records` (`what=overview`) then name these files under
 `unreadable_source_files`. A file that is cut short can be the cause: run `improc_check_sources` on them.
 
+## Citation
+
+The conversion and its checks are ImProc's work. If you used this server for a publication, please cite ImProc
+([doi:10.5281/zenodo.24947971](https://doi.org/10.5281/zenodo.24947971), all versions) with the version you used, and name
+this server and its version as the way ImProc was run. [CITATION.cff](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/CITATION.cff)
+holds both. ImProc and this server are by Reilly Perovich,
+[ORCID 0009-0002-2767-9060](https://orcid.org/0009-0002-2767-9060).
+
+## Versions
+
+A version is a tag `vX.Y.Z` with a release page and the same version on PyPI. Each one names the version of ImProc it was
+tested with; this one is for ImProc 1.3.1. While the first number is 0, a new second number can change the names or the
+answers of the tools; the release page says so.
+
+## Help and security
+
+Questions and faults: [issues](https://github.com/PerovichLabs/ImProc_MCP/issues). Leave out image files, unpublished
+details and names. Security problems: please report them privately, see
+[SECURITY.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/SECURITY.md).
+
 ## Licence
 
-Apache-2.0, see [LICENSE](LICENSE). ImProc is a separate work under its own licence.
+Apache-2.0, see [LICENSE](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/LICENSE). ImProc is a separate work under its
+own licence, also Apache-2.0. Claude, GitHub Copilot, Cursor and the other clients named here belong to their owners; this
+project is not connected with them.

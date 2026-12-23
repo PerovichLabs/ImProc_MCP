@@ -1,0 +1,44 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.PerovichLabs/improc-mcp",
+  "title": "ImProc MCP",
+  "description": "Microscope vendor files to verified OME-TIFF with ImProc. Needs ImProc's conda environment (Java).",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/PerovichLabs/ImProc_MCP#install",
+  "repository": {
+    "url": "https://github.com/PerovichLabs/ImProc_MCP",
+    "source": "github",
+    "id": "1504695989"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "improc-mcp",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--root",
+          "description": "Existing folder the server may read and write, as an absolute path. Without one the server does not start. Repeat for more folders.",
+          "isRequired": true,
+          "isRepeated": true,
+          "format": "filepath",
+          "placeholder": "D:\\microscopy"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "IMPROC_MCP_PYTHON",
+          "description": "Full path of the Python in the conda environment that has ImProc 1.3.1, Java and Bio-Formats. Make that environment first (see the website). Without it nothing can be converted.",
+          "isRequired": true,
+          "format": "filepath",
+          "placeholder": "C:\\miniforge3\\envs\\lmproc\\python.exe"
+        }
+      ]
+    }
+  ]
+}
