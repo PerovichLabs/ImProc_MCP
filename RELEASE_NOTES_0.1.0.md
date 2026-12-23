@@ -76,6 +76,11 @@ workstation):
   runs are counted apart in `series.records_of_earlier_runs`, and
   `series.note` says so. After the job has ended the counts are as before
   (every record), and the note says that they include earlier runs.
+  The times are known to the whole second. A record of the second in which
+  the job started counts as one of an earlier run: a running job may count
+  a record of its own late, but never an earlier one as its own
+  (`records.written_since`; changed after b96534d6, where such a record
+  counted as the job's own).
 - `api.py`, `records.py`: when `catalog_files.csv` lists files of
   `file_class` `unreadable`, the answer of the job and
   `improc_read_records` `what=overview` hold `unreadable_source_files`

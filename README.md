@@ -291,7 +291,8 @@ server's code.
   superseded files are reported.
 
 Two changes came after the second commit and were tested against the tests' stand-in for ImProc only: the
-counts of a job that is still running (they leave out the records of earlier runs), and the naming of source
+counts of a job that is still running (they leave out the records of earlier runs; the times are known to the
+second, and a record of the second in which the job started counts as one of an earlier run), and the naming of source
 files that the catalogue could not open (`unreadable_source_files`).
 
 Not tested:

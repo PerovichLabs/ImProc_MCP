@@ -98,3 +98,19 @@ jobs:
         shell: bash
         run: |
           "$LMPROC_PYTHON" -m pytest -v --ignore tests/test_real_improc.py
+      # ImProc built as a wheel and installed in place of the clone: its records then name no commit
+      # ("lmproc <version> git None"), as after an install from PyPI.
+      - name: Install ImProc from a wheel
+        shell: bash
+        run: |
+          "$LMPROC_PYTHON" -m pip wheel --no-deps -w ../improc_wheel ../ImProc
+          "$LMPROC_PYTHON" -m pip uninstall -y improc-microscopy
+          "$LMPROC_PYTHON" -m pip install --no-deps ../improc_wheel/*.whl
+          cd ..
+          "$LMPROC_PYTHON" -c "import lmproc, os; p = os.path.dirname(lmproc.__file__); print(p); assert 'site-packages' in p, p"
+      - name: Tests with the real ImProc from the wheel
+        shell: bash
+        env:
+          IMPROC_MCP_REAL_COMMIT: none
+        run: |
+          "$LMPROC_PYTHON" -m pytest -v -rA tests/test_real_improc.py

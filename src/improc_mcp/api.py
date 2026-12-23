@@ -184,9 +184,12 @@ class Api:
                     series["records_of_earlier_runs"] = records.count_status(
                         [e for e in entries if e not in mine and e["status"] != records.NO_RECORD])["by_status"]
                     series["note"] = ("the job is still running: verified_ok, not_verified and by_status count "
-                                      "only the conversion records written since this job started; "
-                                      "records_of_earlier_runs counts the older ones, which this job may still "
-                                      "replace; to_convert = every series the catalogue marks to convert")
+                                      "only the conversion records written after the second in which this job "
+                                      "started; records_of_earlier_runs counts the older ones, which this job "
+                                      "may still replace (times are known to the second: a record of the "
+                                      "starting second counts as older, so a record of this job may be counted "
+                                      "there, never the other way round); to_convert = every series the "
+                                      "catalogue marks to convert")
                 else:
                     mine = entries
                     series = records.count_status(entries)

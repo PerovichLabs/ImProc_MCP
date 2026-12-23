@@ -313,3 +313,11 @@ def test_unreadable_source_files_are_named(site):
     os.remove(os.path.join(site.data, "cut.fake"))
     clean = site.api.catalog(site.config, wait_seconds=WAIT)
     assert clean["ok"] and "unreadable_source_files" not in clean and "UNREADABLE" not in clean["exit_code_meaning"]
+
+
+def test_record_of_the_starting_second_counts_as_older():
+    from improc_mcp import records
+    since = records.started("2025-01-01T10:00:00+00:00")
+    assert not records.written_since({"status": "ok", "converted_utc": "2025-01-01T10:00:00Z"}, since + 0.9)
+    assert not records.written_since({"status": "ok", "converted_utc": "2025-01-01T09:59:59Z"}, since)
+    assert records.written_since({"status": "ok", "converted_utc": "2025-01-01T10:00:01Z"}, since)

@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(not SERVER, reason="IMPROC_MCP_REAL_SERVER is no
 IMPROC_VERSION = "1.3.1"
 # The commit of the ImProc clone under test (the workflow sets it from the clone at the tag); the records must
 # then name it. Without it the records may name any commit, or none (ImProc installed from a wheel: "git None"),
-# and run.log must name the same.
+# and run.log must name the same. With the value "none" (the workflow's wheel install) they must name none.
 IMPROC_COMMIT = os.environ.get("IMPROC_MCP_REAL_COMMIT", "")
 
 # A public Leica file (three XZ scans, 2 MB) from the test files of the readlif project (GPL-3.0), fetched at a
@@ -239,7 +239,9 @@ def test_read_records(real):
     assert len(json.dumps(read["full"]["record_content"])) >= len(json.dumps(content))
     # ImProc installed from a clone names its commit in the records; installed from a wheel it names none
     commit = content["versions"]["git_commit"]
-    if IMPROC_COMMIT or commit is not None:
+    if IMPROC_COMMIT == "none":
+        assert commit is None, f"the record names commit {commit!r}, but ImProc is installed from a wheel"
+    elif IMPROC_COMMIT or commit is not None:
         assert commit and IMPROC_COMMIT.startswith(commit if IMPROC_COMMIT else ""), \
             f"the record names commit {commit!r}"
         assert len(commit) >= 7 and set(commit) <= set("0123456789abcdef")

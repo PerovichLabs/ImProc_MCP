@@ -187,19 +187,24 @@ def started(text) -> float:
 
 
 def written_since(entry: dict, since: float) -> bool:
-    """Whether the conversion record of `entry` (of series_status) was written at or after the time `since`
-    (seconds since 1970): by converted_utc of the record, else by the time of the record file."""
+    """Whether the conversion record of `entry` (of series_status) was written after the second of the time
+    `since` (seconds since 1970): by converted_utc of the record, else by the time of the record file.
+
+    Both times are known to the whole second only, so a record of the second in which the job started cannot be
+    told from one of an earlier run. It is taken as older: a running job may then count a record of its own too
+    late, but never one of an earlier run as its own."""
     if entry["status"] in (NO_RECORD, OUTSIDE):
         return False
+    since = int(since)
     try:
         when = dt.datetime.fromisoformat(entry["converted_utc"].replace("Z", "+00:00"))
         if when.tzinfo is None:
             when = when.replace(tzinfo=dt.timezone.utc)
-        return when.timestamp() >= since
+        return int(when.timestamp()) > since
     except (KeyError, ValueError, AttributeError):
         pass
     try:
-        return os.path.getmtime(entry["record"]) >= since
+        return int(os.path.getmtime(entry["record"])) > since
     except (OSError, TypeError):
         return False
 
