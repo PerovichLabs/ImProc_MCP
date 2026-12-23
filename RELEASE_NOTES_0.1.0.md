@@ -37,7 +37,13 @@ does not provide them.
 ## Tested
 
 Points 1 and 2 ran on hosted continuous integration runners, Linux and
-Windows; point 3 on a Windows workstation.
+Windows; points 3 and 4 on a Windows workstation.
+
+The tested commit of the server's code is
+`ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`
+(point 4). Changes to the server's code after that commit: none. The commits
+after it change only this file and the README. A later change to the code
+is to be listed here, so that it can be tested before a release.
 
 1. The server's own tests against a stand-in for ImProc (no Java needed),
    with Python 3.11 and 3.13, and the same tests in ImProc's environment.
@@ -73,10 +79,28 @@ Windows; point 3 on a Windows workstation.
    - a work folder with a path of 287 characters converted, with
      `LongPathsEnabled` = 1.
 
-   Later commits were not run on the workstation. These are the start time
-   of up to 300 s (below), and the handling of paths as given, of the prefix
-   `\\?\` and of junctions (next section), which have run on the hosted
-   runners only.
+4. The same workstation again, at commit
+   `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`,
+   with ImProc 1.3.0 (tag `v1.3.0`) and the MCP Python SDK 2.4.1. Every step
+   passed:
+   - a mapped drive letter is kept in the answer, in the configuration and
+     in ImProc's records; the conversion from it converted 2 of 2 series and
+     the output verified;
+   - paths in the forms `\\?\X:\...` and `\\?\UNC\...` are accepted and
+     written without the prefix;
+   - a junction that leads outside the roots is refused (exit code 3); a
+     junction that stays inside is accepted and shown with its own path;
+   - with a root given as a mapped drive letter, the root and the state
+     folder are shown as given;
+   - a job started through the SDK client went on after the client was
+     closed: 19 of 19 series, exit code 0, `start.method` `wmi`, the first
+     line of `run.log` 4 s after the call;
+   - the server's tests: 39 passed, 12 skipped without the real ImProc; with
+     it 49 passed, 2 skipped (no right to make symbolic links; the test of
+     an environment without ImProc, because ImProc is installed there).
+
+   The start time of up to 300 s (below) was part of this commit, but a
+   start that slow did not occur on the workstation.
 
 ### Found by the run with the real ImProc and corrected
 
@@ -99,22 +123,22 @@ Windows; point 3 on a Windows workstation.
 
 ## Not tested
 
-- On the Windows workstation: client applications other than the MCP Python
-  SDK client and a plain stdio client; WMI forbidden by policy;
-  `LongPathsEnabled` = 0; the install from PyPI. The corrections of the
-  section above were made after that test.
-- Long paths on Windows with `LongPathsEnabled` off: paths over 260
-  characters may fail without a clear reason. The `\\?\` prefix is removed
-  by the server, so it does not help there.
-- Network drives and removable drives, as source, output or state folder.
-- Windows systems where WMI process creation is restricted by policy. If
+- Desktop client applications. Only the MCP Python SDK client and a plain
+  stdio client were used; Claude Desktop and the MCP Inspector were not run,
+  and the configuration examples in the README follow their documentation.
+- Windows systems where WMI process creation is forbidden by policy. If
   neither the breakaway nor the WMI start works, the job is started as a
   child, `job.json` says so, and the job ends when the client is closed.
-- Client applications. Only the MCP Python SDK client was used; Claude
-  Desktop and the MCP Inspector were not run, and the configuration examples
-  in the README follow their documentation.
-- Vendor formats other than Leica LIF, large files, files with many series,
-  and long conversions (hours).
+- Windows with `LongPathsEnabled` = 0: paths over 260 characters may fail
+  without a clear reason. The `\\?\` prefix is removed by the server, so it
+  does not help there.
+- A drive that was mapped in another session than the one the server runs
+  in.
+- A conversion through a junction, or from a configuration that holds paths
+  in the `\\?\` form.
+- Removable drives, as source, output or state folder.
+- Large files, files with many series, and long conversions (hours). The
+  hosted runners read one Leica LIF file only.
 - `jobs` above 1.
 - `improc_convert` with the render, analyse and report steps, `improc_qa`
   and `improc_list_jobs`, against the real ImProc (only against the

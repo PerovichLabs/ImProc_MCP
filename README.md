@@ -247,6 +247,23 @@ goes on after the client is closed. Continuous integration runs it on Linux and 
 built with micromamba from ImProc's `environment-lmproc.yml` at the tag `v1.3.0`. This is one small file of one
 vendor format on a hosted runner; it does not replace a test on a workstation with real data.
 
+### Tested and not tested
+
+The server's code was last tested on a Windows workstation at commit
+`ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`, with ImProc 1.3.0 (tag `v1.3.0`), real public
+vendor files and the MCP Python SDK client; every step passed. [RELEASE_NOTES_0.1.0.md](RELEASE_NOTES_0.1.0.md)
+says what was run, and lists every later change to the server's code.
+
+Not tested:
+
+- desktop client applications (Claude Desktop, the MCP Inspector and others);
+- Windows where WMI process creation is forbidden by policy;
+- Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
+- the install from PyPI (`requirements-improc.txt`);
+- macOS;
+- a drive that was mapped in another session than the one the server runs in;
+- a conversion through a junction, or from a configuration that holds paths in the `\\?\` form.
+
 ## Licence
 
 Apache-2.0, see [LICENSE](LICENSE). ImProc is a separate work under its own licence.
