@@ -131,7 +131,7 @@ class JobStore:
     the jobs of the server before it."""
 
     def __init__(self, state_dir: str):
-        self.state_dir = os.path.realpath(state_dir)
+        self.state_dir = os.path.abspath(state_dir)
         os.makedirs(self.state_dir, exist_ok=True)
 
     def folder(self, job_id: str) -> str:

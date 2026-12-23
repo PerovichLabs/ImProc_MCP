@@ -36,12 +36,13 @@ does not provide them.
 
 ## Tested
 
-All on hosted continuous integration runners, Linux and Windows.
+Points 1 and 2 ran on hosted continuous integration runners, Linux and
+Windows; point 3 on a Windows workstation.
 
 1. The server's own tests against a stand-in for ImProc (no Java needed),
-   with Python 3.11 and 3.13: 35 passed, 10 skipped (the 10 are the tests
-   with the real ImProc). The same tests in ImProc's environment: 34 passed,
-   1 skipped (the test of an environment without ImProc).
+   with Python 3.11 and 3.13, and the same tests in ImProc's environment.
+   The tests with the real ImProc are skipped here, and the test of an
+   environment without ImProc is skipped in ImProc's environment.
 2. The real ImProc 1.3.0, in the environment built from
    `environment-lmproc.yml` at the tag (Python 3.11, Bio-Formats 8.0.0,
    OpenJDK 17), driven through the MCP Python SDK client over stdio, on one
@@ -61,6 +62,22 @@ All on hosted continuous integration runners, Linux and Windows.
      `start.method` in `job.json`. On the Windows runner the method was
      `wmi`; the breakaway start is refused there. On Linux it was `session`.
 
+3. A Windows workstation, at commit
+   `99063134448b68b5a1ecade4f225f6c31cb791fe790878e44af8a0eeb3a20380`,
+   with the real ImProc 1.3.0 and real public vendor files: 5 files with 19
+   series, through the MCP Python SDK client and a plain stdio client, 29
+   jobs, all started through WMI. Every test that could run passed:
+   - a job went on and finished after the client was closed
+     (`start.method` `wmi`), 19 of 19 series verified;
+   - a second server was refused a job on a work folder in use;
+   - a work folder with a path of 287 characters converted, with
+     `LongPathsEnabled` = 1.
+
+   Later commits were not run on the workstation. These are the start time
+   of up to 300 s (below), and the handling of paths as given, of the prefix
+   `\\?\` and of junctions (next section), which have run on the hosted
+   runners only.
+
 ### Found by the run with the real ImProc and corrected
 
 - On Windows the first start of a job took about 30 s. The server showed a
@@ -69,13 +86,26 @@ All on hosted continuous integration runners, Linux and Windows.
   with a note for up to 300 s; after its first heartbeat the limit of 30 s
   applies as before.
 
+### Found by the workstation test and corrected
+
+- A path on a mapped drive letter was written into the configuration as its
+  network path, and a path through a junction or link as its target. Paths
+  are now written and shown as given (made absolute and normalised); the
+  resolved path is used only for the check against the roots.
+- A path in the `\\?\` form inside a root was refused as outside the roots.
+  The prefix (also `\\?\UNC\`) is now removed before the check.
+- A junction that leads out of a root is refused; this now has a test that
+  runs on Windows without a special right.
+
 ## Not tested
 
-- A Windows workstation with real vendor files. Everything above ran on
-  hosted runners with one small file.
-- Long paths on Windows: paths over 260 characters, or given in the `\\?\`
-  form, with `LongPathsEnabled` off. They may fail or be refused without a
-  clear reason.
+- On the Windows workstation: client applications other than the MCP Python
+  SDK client and a plain stdio client; WMI forbidden by policy;
+  `LongPathsEnabled` = 0; the install from PyPI. The corrections of the
+  section above were made after that test.
+- Long paths on Windows with `LongPathsEnabled` off: paths over 260
+  characters may fail without a clear reason. The `\\?\` prefix is removed
+  by the server, so it does not help there.
 - Network drives and removable drives, as source, output or state folder.
 - Windows systems where WMI process creation is restricted by policy. If
   neither the breakaway nor the WMI start works, the job is started as a

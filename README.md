@@ -83,7 +83,10 @@ improc-mcp --root D:\microscopy --root E:\archive
 | `--state-dir FOLDER` | `IMPROC_MCP_STATE_DIR` | Where the server keeps its job records. Default `~/.improc-mcp/jobs`. |
 | `--python PATH` | `IMPROC_MCP_PYTHON` | The Python that has ImProc. Default: the Python that runs the server. |
 
-Every path given to a tool must be absolute and lie inside a root, after links are resolved. The paths inside a
+Every path given to a tool must be absolute and lie inside a root. The check is made after links, junctions and
+mapped drive letters are resolved, so a link that leads out of a root is refused. What the server writes into a
+configuration and shows in its answers is the path as it was given (made absolute and normalised): a mapped drive
+letter stays a drive letter. On Windows the prefix `\\?\` (and `\\?\UNC\`) is accepted and removed. The paths inside a
 configuration file (`sources`, `output_root`, `work_dir`, `config_dir`) are checked the same way before ImProc is
 started. One exception: the path of an `analysis_config` named in a configuration is not checked.
 
