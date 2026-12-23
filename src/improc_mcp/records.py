@@ -14,6 +14,27 @@ NO_RECORD = "NO_RECORD"              # no conversion.json: the series was not co
 UNREADABLE = "RECORD_UNREADABLE"
 OUTSIDE = "RECORD_OUTSIDE_ROOTS"
 
+# ImProc 1.3.1: the check of a source file before it is opened (lmproc/complete.py), kept in each record
+SOURCE_REFUSED = "REFUSED_INCOMPLETE_SOURCE"
+NOT_CONVERTED = "FAILED_NOT_CONVERTED"
+INCOMPLETE = "incomplete"
+LOOK_AT = ("ends in zeros", "not closed", INCOMPLETE)   # status ok, and planes can still be missing
+FAILED_DIR, SUPERSEDED_DIR, FAILED_SUFFIX = "_failed", "_superseded", ".FAILED.ome.tif"
+MEANINGS = {
+    SOURCE_REFUSED: "the source file is incomplete (cut short, for example by a copy that did not finish). ImProc "
+                    "refused the whole file and converted none of its series: this is not a crash of the "
+                    "conversion and running it again changes nothing. Copy the file again from where the "
+                    "microscope saved it, then convert again",
+    NOT_CONVERTED: "an earlier output of this series was moved aside and the conversion that replaces it has not "
+                   "passed: the series has no verified OME-TIFF now. The earlier file is kept where "
+                   "output_moved_to says",
+}
+LOOK_AT_TEXT = ("status ok and exit code 0, but not a plain success: ImProc marked the source file of these series "
+                "({marks}). The last planes can be missing or wrong although every check of the conversion passed. "
+                "Compare these files with the ones the microscope saved before the OME-TIFFs are used")
+INCOMPLETE_TEXT = ("source files that are incomplete (cut short). ImProc refuses such a file as a whole; this is "
+                   "not a crash of the conversion. Copy the files again from where the microscope saved them")
+
 # keys of conversion.json with one entry per plane; left out of the short form of a record
 PER_PLANE_KEYS = ("plane_sha256", "plane_zct")
 
@@ -114,14 +135,24 @@ def series_status(work_dir: str, roots) -> list:
                     rec = read_json(path)
                     entry["status"] = str(rec.get("status")) if isinstance(rec, dict) else UNREADABLE
                     if isinstance(rec, dict):
-                        for key in ("reason", "error", "converted_utc"):
+                        for key in ("reason", "error", "converted_utc", "output_moved_to", "output_set_aside"):
                             if rec.get(key):
                                 entry[key] = str(rec[key])[:2000]
                         if rec.get("output"):
                             entry["ome_tiff"] = rec["output"]
+                        check = rec.get("source_check")
+                        if isinstance(check, dict) and check.get("outcome"):
+                            entry["source_check"] = str(check["outcome"])
+                            note = check.get("warning") or check.get("reason")
+                            if note and entry["source_check"] in LOOK_AT:
+                                entry["source_check_note"] = str(note)[:2000]
                 except RecordError:
                     entry["status"] = UNREADABLE
             entry["verified"] = entry["status"] == VERIFIED
+            if entry["status"] in MEANINGS:
+                entry["meaning"] = MEANINGS[entry["status"]]
+            if entry["verified"] and entry.get("source_check") in LOOK_AT:
+                entry["look_at"] = True                     # verified against the source as it was read; see LOOK_AT
             out.append(entry)
     return out
 
@@ -130,8 +161,76 @@ def count_status(entries: list) -> dict:
     by_status = {}
     for e in entries:
         by_status[e["status"]] = by_status.get(e["status"], 0) + 1
-    return {"to_convert": len(entries), "verified_ok": by_status.get(VERIFIED, 0),
-            "not_verified": len(entries) - by_status.get(VERIFIED, 0), "by_status": by_status}
+    out = {"to_convert": len(entries), "verified_ok": by_status.get(VERIFIED, 0),
+           "not_verified": len(entries) - by_status.get(VERIFIED, 0), "by_status": by_status}
+    look = sum(1 for e in entries if e.get("look_at"))
+    if look:
+        out["verified_ok_to_look_at"] = look
+    if by_status.get(SOURCE_REFUSED):
+        out["refused_source_incomplete"] = by_status[SOURCE_REFUSED]
+    return out
+
+
+def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = False) -> dict:
+    """What ImProc's check of the source files says that a reader must be told: files that are incomplete, and
+    files that ImProc marked although their series have status ok. Read from the conversion records (`entries`
+    of series_status), from <work_dir>/source_checks.csv and, with summary=True, from reports/summary.json;
+    {} when there is nothing."""
+    files, table = [], os.path.join(work_dir, "source_checks.csv")
+    if os.path.isfile(table):
+        try:
+            with open(table, encoding="utf8", newline="") as fh:
+                files = [r for r in csv.DictReader(fh) if r.get("outcome") in LOOK_AT]
+        except (OSError, UnicodeDecodeError, csv.Error):
+            files = []
+    out = {}
+    refused = [e for e in entries if e["status"] == SOURCE_REFUSED]
+    cut = [r for r in files if r.get("outcome") == INCOMPLETE]
+    if refused or cut:
+        out["incomplete"] = {"meaning": INCOMPLETE_TEXT, "series_refused": len(refused),
+                             "source_files_total": len(cut), "source_files": cut[:shown]}
+    marked = [e for e in entries if e.get("look_at")]
+    seen = [r for r in files if r.get("outcome") != INCOMPLETE]
+    counts = {}
+    try:        # the counts of the report step are of the time it ran: used only where summary.json is read
+        counted = read_json(os.path.join(work_dir, "reports", "summary.json")) if summary else None
+        counted = counted.get("source_check_of_series_converted_ok") if isinstance(counted, dict) else None
+        if isinstance(counted, dict):
+            counts = {k: counted[k] for k in ("ends_in_zeros", "not_closed", "incomplete") if counted.get(k)}
+    except RecordError:
+        pass
+    if marked or seen or counts:
+        by = {}
+        for e in marked:
+            by[e["source_check"]] = by.get(e["source_check"], 0) + 1
+        marks = sorted(set(by) | {r["outcome"] for r in seen}
+                       | {k.replace("_", " ") for k in counts}) or ["see source_checks.csv"]
+        keys = ("out_base", "source", "series", "ome_tiff", "source_check", "source_check_note")
+        out["to_look_at"] = {"meaning": LOOK_AT_TEXT.format(marks=", ".join(marks)),
+                             "series_ok_total": len(marked), "series_ok_by_source_check": by,
+                             "series_ok": [{k: e[k] for k in keys if k in e} for e in marked[:shown]],
+                             "source_files_total": len(seen), "source_files": seen[:shown]}
+        if counts:
+            out["to_look_at"]["summary_json_series_converted_ok"] = counts
+    return out
+
+
+def set_aside(folders: list, kind: str, roots) -> list:
+    """The files ImProc set aside below `folders`: kind "failed" = outputs that did not pass (tif/_failed/, and
+    <base>.FAILED.ome.tif of ImProc up to 1.3.0), kind "superseded" = files a later run replaced (_superseded/).
+    Sorted paths; a folder outside the roots (reached through a link) is not entered."""
+    found = set()
+    for top in folders:
+        for folder, sub, names in os.walk(top):
+            sub[:] = sorted(d for d in sub if roots.contains(os.path.join(folder, d)))
+            parts = os.path.relpath(folder, top).split(os.sep)
+            if kind == "superseded":
+                if SUPERSEDED_DIR in parts:
+                    found.update(os.path.join(folder, n) for n in names)
+            elif SUPERSEDED_DIR not in parts:
+                found.update(os.path.join(folder, n) for n in names
+                             if parts[-1] == FAILED_DIR or n.endswith(FAILED_SUFFIX))
+    return sorted(found)
 
 
 def short_record(record: dict) -> dict:

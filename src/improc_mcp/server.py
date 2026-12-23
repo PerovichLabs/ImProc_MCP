@@ -27,7 +27,8 @@ INSTRUCTIONS = f"""\
 This server runs ImProc {IMPROC_VERSION} (conversion of microscope vendor files to verified OME-TIFF) through \
 ImProc's own command line, and reads the records ImProc writes.
 
-Order of work: improc_environment (is Java and Bio-Formats there?) -> improc_new_config (or an existing \
+Order of work: improc_environment (is Java and Bio-Formats there?) -> improc_check_sources (are the source files \
+complete? optional, quick) -> improc_new_config (or an existing \
 configuration file) -> improc_catalog -> improc_convert -> improc_job_status / improc_job_result until the job has \
 ended -> improc_read_records -> improc_verify_output.
 
@@ -36,6 +37,13 @@ Rules for reporting to a person:
 describe a run with another exit code, a cancelled run or a lost run as successful or partly successful.
 - A series is converted and verified only if its record has status "ok" (verified: true). A file on disk without \
 that record is not a converted series.
+- Exit code 0 is not always a plain success. When an answer holds "plain_success": false or \
+"source_check.to_look_at", ImProc marked a source file ("ends in zeros", "not closed"): the series have status "ok", \
+yet their last planes can be missing or wrong. Always say so, with the files named, and that they must be compared \
+with the files the microscope saved.
+- Status REFUSED_INCOMPLETE_SOURCE ("source_check.incomplete") means the source file is cut short and ImProc \
+refused it. Say that the source file is incomplete and must be copied again; do not call it a crash or a failed \
+conversion, and do not advise running it again unchanged.
 - A conversion takes minutes to hours. A tool call returns after wait_seconds at the latest with state "running"; \
 ask again later. A running job goes on when this server or its client is closed (its record says under \"start\" if \
 it could not be started that way).
@@ -87,7 +95,11 @@ def build(api: Api) -> MCPServer:
         of one conversion times the number of workers. match / match_base / limit restrict the series, as
         ImProc's options --match, --match-base, --limit do. force converts again what is already converted.
         A run that is started again skips the series already verified. Exit code 1 means at least one series
-        failed: read which with improc_read_records what=series_status."""
+        failed: read which with improc_read_records what=series_status. A source file that is incomplete (cut
+        short) is refused as a whole, status REFUSED_INCOMPLETE_SOURCE, exit code 1: the file must be copied
+        again; that is not a crash. A file marked "ends in zeros" or "not closed" is converted with status ok
+        and exit code 0, and its last planes can be wrong: the answer then holds plain_success false and
+        source_check.to_look_at."""
         return await call(api.convert, config_file, steps, jobs, match, match_base, limit, force, wait_seconds)
 
     @mcp.tool()
@@ -95,8 +107,22 @@ def build(api: Api) -> MCPServer:
                                    wait_seconds: float = 20) -> dict:
         """Check an output folder (or one improc_manifest.json) against its manifests
         (python -m improc verify): every listed file is hashed again. Exit code 0: all match; 1: a file differs
-        or is missing (the console lines name them); 2: nothing was checked. Needs no Java. Returns a job."""
+        or is missing (the console lines name them, and say where a later run moved a replaced file to); 2: nothing
+        was checked. Outputs that failed (tif/_failed/) are in no manifest and are not checked. Manifests in
+        folders _superseded (replaced files) are left out unless include_superseded. Needs no Java. Returns a
+        job."""
         return await call(api.verify_output, target, include_superseded, wait_seconds)
+
+    @mcp.tool()
+    async def improc_check_sources(paths: list[str], counts: bool = False, wait_seconds: float = 20) -> dict:
+        """Check vendor files for being complete, before a conversion
+        (python -m lmproc.tools.check_sources <folder or file> ... [--counts]). paths: folders (searched with
+        their subfolders) or files. Reads only, writes nothing, needs no Java. The console lines name each file
+        that is INCOMPLETE (cut short), not readable (ERROR) or marked (WARNING: ends in zeros, not closed),
+        then the counts per file type; counts=true gives the counts only. Exit code 0: none incomplete and all
+        readable (marked files do not change it: read the counts); 1: at least one incomplete or not readable,
+        or no vendor file found; 2: nothing was checked. Returns a job."""
+        return await call(api.check_sources, paths, counts, wait_seconds)
 
     @mcp.tool()
     async def improc_verify_series(source: str, series: int, ome_tiff: str, out: str,
@@ -111,7 +137,7 @@ def build(api: Api) -> MCPServer:
                         limit: int | None = None, wait_seconds: float = 20) -> dict:
         """Run ImProc's check of a full run (python -m lmproc.tools.qa_full_run): was every series in scope
         converted and analysed. It is meant for a run of the steps catalog, convert, render, analyse; the report
-        step is not needed. Returns a job."""
+        step is not needed (without the tables of analyse it ends NOT VERIFIED with exit code 1). Returns a job."""
         return await call(api.qa, config_file, match, match_base, limit, wait_seconds)
 
     @mcp.tool()
@@ -125,7 +151,8 @@ def build(api: Api) -> MCPServer:
     async def improc_job_result(job_id: str, wait_seconds: float = 20, tail_lines: int = 40) -> dict:
         """Wait up to wait_seconds (50 at most) for a job to end, then return its state, exit code, the meaning
         of the exit code, the last lines of its output and, for a conversion, the count of series by the status
-        in their conversion records."""
+        in their conversion records, plain_success, and source_check when a source file is incomplete or
+        marked (status ok, planes can be missing)."""
         return await call(api.job_result, job_id, wait_seconds, tail_lines)
 
     @mcp.tool()
@@ -144,7 +171,12 @@ def build(api: Api) -> MCPServer:
         """Read the records ImProc wrote for the run of a configuration. what:
         overview (which records exist, series counted by record status);
         series_status (per series to convert: status of its conversion.json, verified true only for "ok";
-          name = one status to list, for example FAILED_VERIFICATION or NO_RECORD);
+          name = one status to list, for example FAILED_VERIFICATION, REFUSED_INCOMPLETE_SOURCE or NO_RECORD;
+          look_at true = status ok, but the source file is marked and planes can be missing);
+        overview, series_status and summary add source_check when a source file is incomplete or marked;
+        source_checks (source_checks.csv of the convert step: the check of each source file);
+        failed_outputs (files in tif/_failed/: outputs that did not pass; none is a converted series);
+        superseded (files in folders _superseded: replaced by a later run, kept, not the current output);
         series_record (name = out_base: the <base>.conversion.json; full=true adds the per-plane lists);
         summary (reports/summary.json); conversion_log (reports/conversion_log.csv): both are written by the
           report step only, not by the default steps catalog,convert of improc_convert;

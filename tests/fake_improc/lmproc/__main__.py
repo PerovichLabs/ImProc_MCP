@@ -1,8 +1,12 @@
 """Stand-in for `python -m lmproc`. A source file is <name>.fake, a JSON list of series; each series is
 {"name": ..., "behave": ...} where behave is absent (converted and verified), a failure status that the record
 then holds, "DUPLICATE" (the catalogue skips it), "ORPHAN" (an OME-TIFF is written and no record) or "CRASH"
-(the process ends at this series with a code ImProc does not document). The configuration key fake_sleep is the
-number of seconds one series takes."""
+(the process ends at this series with a code ImProc does not document) or "FAIL_ON_FORCE" (converted; with
+--force the earlier output is moved to _superseded and the new conversion does not pass). The configuration key
+fake_sleep is the number of seconds one series takes. As in ImProc 1.3.1: a file <name>.fake.check holds the
+outcome of the check of the source file ("incomplete", "ends in zeros", "not closed"; absent = "complete"); an
+incomplete file is refused as a whole unless convert.on_incomplete_source is "convert"; failed outputs go to
+<out_folder>/_failed/, replaced files to _superseded/; the convert step writes source_checks.csv."""
 import argparse
 import csv
 import datetime as dt
@@ -17,6 +21,35 @@ import yaml
 from . import bf
 
 COLUMNS = ["action", "path", "series", "out_base", "out_folder", "out_tif"]
+CHECK_COLUMNS = ["path", "series", "outcome", "reason", "missing_bytes", "zero_bytes_at_end", "warning"]
+REASONS = {"incomplete": "the file ends 4096 bytes before the end of its last block",
+           "ends in zeros": "the last 4096 bytes of the file are zero",
+           "not closed": "the file was not closed by the program that wrote it"}
+
+
+def source_check(path):
+    """The check of a source file, as lmproc.complete gives it."""
+    outcome = "complete"
+    if os.path.isfile(path + ".check"):
+        with open(path + ".check", encoding="utf8") as fh:
+            outcome = fh.read().strip()
+    reason = REASONS.get(outcome, "")
+    return {"outcome": outcome, "reason": reason, "missing_bytes": 4096 if outcome == "incomplete" else 0,
+            "zero_bytes_at_end": 4096 if outcome == "ends in zeros" else 0,
+            "warning": reason if outcome in ("ends in zeros", "not closed") else ""}
+
+
+def utc():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def set_aside(path):
+    """Move a file to _superseded/<UTC time>__<name> beside its place."""
+    folder = os.path.join(os.path.dirname(path), "_superseded")
+    os.makedirs(folder, exist_ok=True)
+    to = os.path.join(folder, f"{utc()}__{os.path.basename(path)}")
+    os.replace(path, to)
+    return to
 
 
 def pixels(path, series):
@@ -78,9 +111,26 @@ def convert(cfg, work, args):
         log(work, "convert: nothing selected")
         return 1
     failed = 0
+    checks = {path: source_check(path) for path in sorted({r["path"] for r in rows})}
+    with open(os.path.join(work, "source_checks.csv"), "w", encoding="utf8", newline="") as fh:
+        writer = csv.DictWriter(fh, CHECK_COLUMNS)
+        writer.writeheader()
+        for path, check in checks.items():
+            writer.writerow({"path": path, "series": sum(r["path"] == path for r in rows), **check})
+    refuse = (cfg.get("convert") or {}).get("on_incomplete_source", "refuse") != "convert"
+    for path, check in checks.items():
+        n = sum(r["path"] == path for r in rows)
+        if check["outcome"] == "incomplete" and refuse:
+            log(work, f"ERROR {path}: the source file is incomplete: {check['reason']}. {n} series not "
+                      "converted. Copy the file again from where it was first saved")
+        elif check["warning"]:
+            log(work, f"WARNING {path}: {check['warning']}. Compare the file with the one that the microscope "
+                      "saved")
+    look = {}
     for row in rows:
         session = os.path.dirname(row["out_folder"])
         record = os.path.join(session, "meta", row["out_base"] + ".conversion.json")
+        check = checks[row["path"]]
         if not args.force and os.path.isfile(record):
             with open(record, encoding="utf8") as fh:
                 if json.load(fh)["status"] == "ok":
@@ -91,6 +141,28 @@ def convert(cfg, work, args):
         time.sleep(float(cfg.get("fake_sleep", 0)))
         os.makedirs(row["out_folder"], exist_ok=True)
         os.makedirs(os.path.dirname(record), exist_ok=True)
+        if check["outcome"] == "incomplete" and refuse:
+            with open(record, "w", encoding="utf8") as fh:
+                json.dump({"status": "REFUSED_INCOMPLETE_SOURCE",
+                           "reason": f"the source file is incomplete: {check['reason']}", "failed_utc": utc(),
+                           "source": row["path"], "source_series": int(row["series"]), "source_check": check}, fh)
+            failed += 1
+            continue
+        moved = None
+        if behave == "FAIL_ON_FORCE":
+            behave = None
+            if args.force and os.path.isfile(row["out_tif"]):
+                moved = set_aside(row["out_tif"])
+                if os.path.isfile(record):
+                    set_aside(record)
+                with open(record, "w", encoding="utf8") as fh:
+                    json.dump({"status": "FAILED_NOT_CONVERTED", "failed_utc": utc(), "source": row["path"],
+                               "source_series": int(row["series"]), "output_moved_to": moved,
+                               "reason": "--force. The file was moved aside and the conversion that replaces it "
+                                         "has not passed.", "error": "stand-in failure"}, fh)
+                failed += 1
+                log(work, f"{row['out_base']}: FAILED_NOT_CONVERTED")
+                continue
         if behave == "CRASH":
             log(work, f"crash at {row['out_base']}")
             os._exit(7)
@@ -99,11 +171,17 @@ def convert(cfg, work, args):
             with open(row["out_tif"], "wb") as fh:
                 fh.write(data)
             continue
-        out = row["out_tif"] if behave is None else row["out_tif"][:-len(".ome.tif")] + ".FAILED.ome.tif"
+        out = row["out_tif"]
+        if behave is not None:
+            out = os.path.join(row["out_folder"], "_failed", os.path.basename(out))
+            os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out, "wb") as fh:
             fh.write(data)
-        rec = {"status": behave or "ok", "source": row["path"], "series": int(row["series"]), "output": out,
+        rec = {"status": behave or "ok", "source": row["path"], "source_series": int(row["series"]), "output": out,
+               "source_check": check,
                "plane_zct": [[0, 0, 0], [1, 0, 0]], "plane_sha256": [hashlib.sha256(data).hexdigest()] * 2}
+        if not behave and check["outcome"] != "complete":
+            look[check["outcome"]] = look.get(check["outcome"], 0) + 1
         if behave:
             rec.update(reason=f"stand-in failure {behave}", step="verify")
             failed += 1
@@ -119,6 +197,12 @@ def convert(cfg, work, args):
             with open(manifest, "w", encoding="utf8") as fh:
                 json.dump({"files": listed}, fh)
         log(work, f"{row['out_base']}: {rec['status']}")
+    for outcome, n in look.items():
+        log(work, f"convert: LOOK AT {n} series of {sum(c['outcome'] == outcome for c in checks.values())} source "
+                  f"file(s) with the check '{outcome}': the last planes can be missing although the status is ok "
+                  "(source_checks.csv; column source_check of conversion_log.csv)")
+    if failed:
+        log(work, f"exit code 1: failed or not verified: convert {failed}")
     return 1 if failed else 0
 
 
@@ -127,12 +211,26 @@ def report(work):
     os.makedirs(reports, exist_ok=True)
     with open(os.path.join(work, "catalog_series.csv"), encoding="utf8", newline="") as fh:
         rows = list(csv.DictReader(fh))
+    counted = {k: 0 for k in ("complete", "ends_in_zeros", "not_closed", "incomplete", "not_checked",
+                              "not_recorded")}
+    lines = []
+    for r in rows:
+        status, check = "", {}
+        record = os.path.join(os.path.dirname(r["out_folder"]), "meta", r["out_base"] + ".conversion.json")
+        if r["action"] == "convert" and os.path.isfile(record):
+            with open(record, encoding="utf8") as fh:
+                rec = json.load(fh)
+            status, check = rec["status"], rec.get("source_check") or {}
+            if status == "ok":
+                counted[check.get("outcome", "not recorded").replace(" ", "_")] += 1
+        lines.append([r["out_base"], r["action"], status, check.get("outcome", ""),
+                      check.get("warning") or check.get("reason", "")])
     with open(os.path.join(reports, "summary.json"), "w", encoding="utf8") as fh:
-        json.dump({"series_in_catalogue": len(rows)}, fh)
+        json.dump({"series_in_catalogue": len(rows), "source_check_of_series_converted_ok": counted}, fh)
     with open(os.path.join(reports, "conversion_log.csv"), "w", encoding="utf8", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["out_base", "action"])
-        writer.writerows([r["out_base"], r["action"]] for r in rows)
+        writer.writerow(["out_base", "action", "status", "source_check", "source_check_note"])
+        writer.writerows(lines)
 
 
 def verify(argv):

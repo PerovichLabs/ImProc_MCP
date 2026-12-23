@@ -16,7 +16,7 @@ WAIT = 50
 
 def test_environment(site, monkeypatch):
     env = site.api.environment()
-    assert env["ok"] and env["java_and_bioformats_present"] and env["improc_version"] == "1.3.0"
+    assert env["ok"] and env["java_and_bioformats_present"] and env["improc_version"] == "1.3.1"
     monkeypatch.setenv("FAKE_IMPROC_NO_JAVA", "1")
     env = site.api.environment()
     assert not env["ok"] and not env["java_and_bioformats_present"]
@@ -71,7 +71,7 @@ def test_catalog_then_convert_all_verified(site):
     assert all(over["files_present"].values()) and over["series"]["verified_ok"] == 2
     table = site.api.read_records(site.config, "catalog_series", limit=2, offset=1)
     assert table["rows_total"] == 3 and len(table["rows"]) == 2 and table["rows"][1]["action"].startswith("skip")
-    assert site.api.read_records(site.config, "summary")["summary"] == {"series_in_catalogue": 3}
+    assert site.api.read_records(site.config, "summary")["summary"]["series_in_catalogue"] == 3
     assert site.api.read_records(site.config, "conversion_log")["rows_total"] == 3
     assert site.api.read_records(site.config, "run_log", limit=1)["last_lines"][0].endswith("exit code 0")
     assert "work_dir" in site.api.read_records(site.config, "run_config")["text"]

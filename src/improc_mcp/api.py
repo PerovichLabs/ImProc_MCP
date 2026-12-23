@@ -35,13 +35,15 @@ REPORT_STEP = ("summary.json and conversion_log.csv are written by the report st
 PIPELINE_CODES = {
     0: "every requested step ran and no item failed",
     1: "at least one item failed, or nothing was selected, or the run was stopped by an error; see console and "
-       "run.log",
+       "run.log. A source file that is incomplete is refused as a whole and its series count as failed here; a "
+       "catalogue that finds no image series ends with this code too",
     2: "wrong command line or configuration, or the run could not start (for example no Java or Bio-Formats in "
        "ImProc's environment, or work_dir not writable); nothing was run",
 }
 VERIFY_OUTPUT_CODES = {
     0: "every file listed in the manifests is present and has the recorded SHA-256",
-    1: "at least one listed file differs or is missing",
+    1: "at least one listed file differs or is missing. For a missing file that a later run replaced, the "
+       "console line says where it was moved to (a folder _superseded)",
     2: "wrong command line, no manifest found, or the target does not exist; nothing was checked",
 }
 VERIFY_SERIES_CODES = {
@@ -54,7 +56,13 @@ QA_CODES = {
     1: "at least one series in scope was not, or the scope is empty",
     2: "wrong command line, or work_dir inside the code folder; nothing was checked",
 }
-CODES = {"catalog": PIPELINE_CODES, "convert": PIPELINE_CODES, "verify_output": VERIFY_OUTPUT_CODES,
+CHECK_SOURCES_CODES = {
+    0: "no vendor file is incomplete and every one could be read. Files marked 'ends in zeros' or 'not closed' "
+       "do not change this code: read the counts in the console lines",
+    1: "at least one vendor file is incomplete or could not be read, or no vendor file was found",
+    2: "wrong command line, or a path that was not found; nothing was checked",
+}
+CODES = {"check_sources": CHECK_SOURCES_CODES, "catalog": PIPELINE_CODES, "convert": PIPELINE_CODES, "verify_output": VERIFY_OUTPUT_CODES,
          "verify_series": VERIFY_SERIES_CODES, "qa": QA_CODES}
 PIPELINE_KINDS = ("catalog", "convert")
 
@@ -175,6 +183,17 @@ class Api:
                 series["failed_records"] = bad[:20]
                 series["failed_records_total"] = len(bad)
                 out["series"] = series
+                check = records.source_check(job["work_dir"], entries)
+                if check:
+                    out["source_check"] = check
+                # ImProc's exit code is not changed; these two say what it does not
+                if "incomplete" in check and state == FINISHED and code == 1:
+                    out["exit_code_meaning"] += (". SOURCE INCOMPLETE: " + check["incomplete"]["meaning"]
+                                                 + " (see source_check.incomplete)")
+                if "to_look_at" in check and out["ok"]:
+                    out["exit_code_meaning"] += (". NOT A PLAIN SUCCESS: " + check["to_look_at"]["meaning"]
+                                                 + " (see source_check.to_look_at)")
+                out["plain_success"] = out["ok"] and not check
         return out
 
     # ------------------------------------------------------------------ environment
@@ -311,6 +330,17 @@ class Api:
             command.append("--include-superseded")
         return self._start("verify_output", command, wait_seconds, target=path)
 
+    def check_sources(self, paths: list, counts: bool = False, wait_seconds: float = 20) -> dict:
+        """Check vendor files for being complete (python -m lmproc.tools.check_sources). Reads only: --out, which
+        would write a table, is never passed."""
+        if not paths or isinstance(paths, str):
+            raise Refused("paths must be a list with at least one folder or file")
+        inside = [self.roots.inside(p, "paths") for p in paths]
+        command = [self.python, "-m", "lmproc.tools.check_sources", *inside]
+        if counts:
+            command.append("--counts")
+        return self._start("check_sources", command, wait_seconds, paths=inside)
+
     def verify_series(self, source: str, series: int, ome_tiff: str, out: str, jvm_heap: str | None = None,
                       wait_seconds: float = 20) -> dict:
         """Check one OME-TIFF against one series of a vendor file, plane by plane (needs Java and Bio-Formats)."""
@@ -379,31 +409,62 @@ class Api:
     def read_records(self, config_file: str, what: str = "overview", name: str | None = None, offset: int = 0,
                      limit: int = 50, full: bool = False) -> dict:
         """Read what ImProc wrote for the run of a configuration. `what` is one of: overview, summary,
-        series_status, series_record, conversion_log, catalog_files, catalog_series, run_log, run_config,
-        reports, report_table."""
+        series_status, series_record, conversion_log, catalog_files, catalog_series, source_checks,
+        failed_outputs, superseded, run_log, run_config, reports, report_table."""
         work = self._work_dir(config_file)
         reports = os.path.join(work, "reports")
         offset, limit = max(int(offset), 0), min(max(int(limit), 1), MAX_ROWS)
         if what == "overview":
             files = {n: os.path.isfile(os.path.join(work, n)) for n in
-                     ("run.log", "run_config.used.yaml", "catalog_files.csv", "catalog_series.csv")}
+                     ("run.log", "run_config.used.yaml", "catalog_files.csv", "catalog_series.csv",
+                      "source_checks.csv")}
             files.update({"reports/" + n: os.path.isfile(os.path.join(reports, n))
                           for n in ("summary.json", "conversion_log.csv")})
             out = {"work_dir": work, "files_present": files}
             if files["catalog_series.csv"]:
-                out["series"] = records.count_status(records.series_status(work, self.roots))
+                entries = records.series_status(work, self.roots)
+                out["series"] = records.count_status(entries)
+                check = records.source_check(work, entries)
+                if check:
+                    out["source_check"] = check
             return out
         if what == "summary":
             path = os.path.join(reports, "summary.json")
             if not os.path.isfile(path):
                 raise records.RecordError(f"{path} does not exist: {REPORT_STEP}")
-            return {"file": path, "summary": records.read_json(path),
-                    "note": "written by the report step: it describes the state when that step last ran"}
+            out = {"file": path, "summary": records.read_json(path),
+                   "note": "written by the report step: it describes the state when that step last ran"}
+            try:
+                check = records.source_check(work, records.series_status(work, self.roots), summary=True)
+            except records.RecordError:
+                check = records.source_check(work, [], summary=True)
+            if check:
+                out["source_check"] = check
+            return out
         if what == "series_status":
             entries = records.series_status(work, self.roots)
+            check = records.source_check(work, entries)
             if name:
                 entries = [e for e in entries if e["status"] == name]
-            return {**records.count_status(entries), "offset": offset, "series": entries[offset:offset + limit]}
+            out = {**records.count_status(entries), "offset": offset, "series": entries[offset:offset + limit]}
+            if check:
+                out["source_check"] = check
+            return out
+        if what in ("failed_outputs", "superseded"):
+            cfg = self._config(config_file)[1]
+            folders = [os.path.abspath(cfg["output_root"])]
+            if what == "superseded":
+                folders.append(work)
+            files = records.set_aside([f for f in folders if os.path.isdir(f)],
+                                      "failed" if what == "failed_outputs" else "superseded", self.roots)
+            note = ("outputs that did not pass and were set aside by ImProc (tif/_failed/; <base>.FAILED.ome.tif "
+                    "up to ImProc 1.3.0). None of them is a converted series"
+                    if what == "failed_outputs" else
+                    "files that a later run replaced and ImProc kept (folders _superseded). They are not the "
+                    "current output; improc_verify_output leaves their manifests out unless include_superseded")
+            return {"folders": folders, "files_total": len(files), "offset": offset, "note": note,
+                    "files": [{"path": f, "bytes": os.path.getsize(f)} for f in files[offset:offset + limit]
+                              if os.path.isfile(f)]}
         if what == "series_record":
             if not name:
                 raise Refused("series_record needs name: the out_base of the series (column of series_status)")
@@ -418,7 +479,7 @@ class Api:
                 return {**entry, "record_content": None}
             rec = records.read_json(entry["record"])
             return {**entry, "record_content": rec if full else records.short_record(rec)}
-        if what in ("conversion_log", "catalog_files", "catalog_series", "report_table"):
+        if what in ("conversion_log", "catalog_files", "catalog_series", "source_checks", "report_table"):
             if what == "report_table":
                 if not name or os.path.basename(name) != name or not name.lower().endswith(".csv"):
                     raise Refused("report_table needs name: a .csv file name from what=reports")
@@ -429,6 +490,9 @@ class Api:
                     raise records.RecordError(f"{path} does not exist: {REPORT_STEP}")
             else:
                 path = os.path.join(work, what + ".csv")
+                if what == "source_checks" and not os.path.isfile(path):
+                    raise records.RecordError(f"{path} does not exist: the convert step of ImProc 1.3.1 or later "
+                                              "writes it")
             return records.read_table(path, offset, limit)
         if what == "run_log":
             path = os.path.join(work, "run.log")
@@ -447,7 +511,9 @@ class Api:
             return {"folder": reports,
                     "files": [{"name": n, "bytes": os.path.getsize(os.path.join(reports, n))}
                               for n in sorted(os.listdir(reports)) if os.path.isfile(os.path.join(reports, n))]}
-        raise Refused(f"what={what!r} is not known")
+        raise Refused(f"what={what!r} is not known; it is one of overview, summary, series_status, series_record, "
+                      "conversion_log, source_checks, failed_outputs, superseded, catalog_files, "
+                      "catalog_series, run_log, run_config, reports, report_table")
 
 
 __all__ = ["Api", "Refused", "OutsideRoots", "JobError"]

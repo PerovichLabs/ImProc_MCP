@@ -25,8 +25,10 @@ from mcp import ClientSession, StdioServerParameters, stdio_client
 SERVER = os.environ.get("IMPROC_MCP_REAL_SERVER")
 pytestmark = pytest.mark.skipif(not SERVER, reason="IMPROC_MCP_REAL_SERVER is not set: no real ImProc to test with")
 
-IMPROC_VERSION = "1.3.0"
-IMPROC_COMMIT = "2d8ebdc4a05fea46ad7ebf7b9a03a46e53071dcd"          # tag v1.3.0
+IMPROC_VERSION = "1.3.1"
+# The commit of the ImProc clone under test (the workflow sets it from the clone at the tag). Without it the
+# test checks only that the records name a commit, and that run.log names the same one.
+IMPROC_COMMIT = os.environ.get("IMPROC_MCP_REAL_COMMIT", "")
 
 # A public Leica file (three XZ scans, 2 MB) from the test files of the readlif project (GPL-3.0), fetched at a
 # fixed commit when the test runs and checked by its SHA-256. It is not part of this repository.
@@ -236,7 +238,8 @@ def test_read_records(real):
     assert len(json.dumps(read["full"]["record_content"])) >= len(json.dumps(content))
     # ImProc was installed from a clone at the tag, so its records name the commit
     commit = content["versions"]["git_commit"]
-    assert commit and IMPROC_COMMIT.startswith(commit), f"the record names commit {commit!r}"
+    assert commit and (not IMPROC_COMMIT or IMPROC_COMMIT.startswith(commit)), f"the record names commit {commit!r}"
+    assert len(commit) >= 7 and set(commit) <= set("0123456789abcdef")
     log = "\n".join(read["run_log"]["last_lines"])
     assert f"lmproc {IMPROC_VERSION} git {commit}" in log
 
