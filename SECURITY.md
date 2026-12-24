@@ -18,7 +18,8 @@ does not protect you from other programs or from other tools that the same clien
 - The folders you name with `--root`, and what is below them.
 - The configuration file that a tool call names. It must lie in a root, and so must the folders it names. Two
   settings of ImProc name a file that is read and that the server does not check: `analysis_config` and
-  `render.scale_bar.font_path`.
+  `render.scale_bar.font_path`. A folder for outputs that is set in the `analysis_config` file is not used: the server
+  accepts such a configuration only when it sets `analysis.output_root` itself.
 - Links. A path that is given to a tool is checked after links are resolved, and refused if it leads out of the
   roots. A link **inside** a source folder is a different case: ImProc follows a link to a file when it lists the
   folder. Do not keep links to private files in a folder that you give as a source.
@@ -64,7 +65,8 @@ No tool returns an image or its pixels; the tables can hold measurements made fr
 confidential, use the server with a model that runs on your own computer, or run ImProc without it.
 
 Text in a file name or in the metadata of an image can be written to look like an instruction to the model. Keep the
-question of your client before each call of `improc_convert`, `improc_new_config` and `improc_cancel_job` switched on
-for files that come from people you do not know. The other tools change no image and no output.
+question of your client before each call of `improc_convert`, `improc_new_config`, `improc_verify_series` and
+`improc_cancel_job` switched on for files that come from people you do not know. The other tools change no image and no
+output.
 
 By Reilly Perovich, https://orcid.org/0009-0002-2767-9060

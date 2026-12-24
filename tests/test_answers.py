@@ -12,7 +12,7 @@ from improc_mcp.server import build
 
 READ_ONLY = {"improc_environment", "improc_verify_output", "improc_check_sources", "improc_job_status",
              "improc_job_result", "improc_list_jobs", "improc_read_records"}
-MAY_REPLACE = {"improc_catalog", "improc_convert", "improc_qa", "improc_cancel_job"}
+MAY_REPLACE = {"improc_catalog", "improc_convert", "improc_qa", "improc_cancel_job", "improc_verify_series"}
 
 
 def test_every_tool_has_a_title_and_its_hints(site):

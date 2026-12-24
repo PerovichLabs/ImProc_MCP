@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import io
 import json
 import os
+import time
 
 import yaml
 
@@ -14,6 +16,8 @@ VERIFIED = "ok"                      # the only status of conversion.json that m
 NO_RECORD = "NO_RECORD"              # no conversion.json: the series was not converted (or the record is gone)
 UNREADABLE = "RECORD_UNREADABLE"
 OUTSIDE = "RECORD_OUTSIDE_ROOTS"
+OTHER_SOURCE = "RECORD_OF_ANOTHER_SOURCE"   # the record under this output name is of another file or series
+NOT_A_FAILURE = (VERIFIED, NO_RECORD, OTHER_SOURCE)     # the last two: this series was not converted
 
 # ImProc 1.3.1: the check of a source file before it is opened (lmproc/complete.py), kept in each record
 SOURCE_REFUSED = "REFUSED_INCOMPLETE_SOURCE"
@@ -29,16 +33,33 @@ MEANINGS = {
     NOT_CONVERTED: "an earlier output of this series was moved aside and the conversion that replaces it has not "
                    "passed: the series has no verified OME-TIFF now. The earlier file is kept where "
                    "output_moved_to says",
+    OTHER_SOURCE: "the record under this output name is the conversion of another source file or series (see "
+                  "record_source and record_series): this series has not been converted. The next run that selects "
+                  "it converts it; ImProc then moves the other output to _superseded",
 }
 LOOK_AT_TEXT = ("status ok and exit code 0, but not a plain success: ImProc marked the source file of these series "
                 "({marks}). The last planes can be missing or wrong although every check of the conversion passed. "
                 "Compare these files with the ones the microscope saved before the OME-TIFFs are used")
-UNREADABLE_TEXT = ("vendor files that ImProc's catalogue could not open (catalog_files.csv, file_class unreadable; "
-                   "the catalogue step ends with exit code 1 for them and none of their series is converted). A "
-                   "file that is cut short can be the cause, for example a .vsi whose .ets pixel file is "
-                   "incomplete: run improc_check_sources on these files or their folder to see")
-INCOMPLETE_TEXT = ("source files that are incomplete (cut short). ImProc refuses such a file as a whole; this is "
-                   "not a crash of the conversion. Copy the files again from where the microscope saved them")
+UNREADABLE_TEXT = ("vendor files that ImProc's catalogue could not open (catalog_files.csv, file_class unreadable). The "
+                   "catalogue step ends with exit code 1 for them, and their series are not in the catalogue: they are "
+                   "not converted, and outputs of an earlier run, which are kept, are no longer counted. A file that "
+                   "is cut short can be the cause, for example a .vsi whose .ets pixel file is incomplete: run "
+                   "improc_check_sources on these files or their folder to see. A file it calls 'not checked' (.oib, "
+                   ".oir, .oif and .ims always) is one it knows nothing about, not a complete one")
+# lmproc/catalog.py does not count the next two in its exit code: it could read these files
+NO_SERIES = "no image series in the container"     # how the reason of such a file begins (file_class unreadable)
+NO_SERIES_TEXT = ("vendor files that ImProc opened and that hold no image series, for example an empty LAS X project. "
+                  "There is nothing to convert in them; the exit code does not count them")
+NO_PIXELS_TEXT = ("vendor files whose pixel files are missing or empty (catalog_files.csv, file_class header_only), for "
+                  "example a .vsi without the .ets files of its folder _<name>_. Nothing of them is converted, and "
+                  "ImProc's exit code does NOT say so. converted_copy = a file of the same name elsewhere in the "
+                  "sources that is converted")
+DENIED_TEXT = ("source folders that ImProc could not read or that are not there (access_denied.csv), for example on a "
+               "network drive that is not connected. Nothing below them was catalogued or converted; the catalogue "
+               "step ends with exit code 1 for them")
+INCOMPLETE_TEXT = ("source files that were incomplete (cut short) when ImProc last looked at them. ImProc refuses such a "
+                   "file as a whole; this is not a crash of the conversion. Copy the files again from where the "
+                   "microscope saved them, unless that has been done since, then convert again")
 
 # keys of conversion.json with one entry per plane; left out of the short form of a record
 PER_PLANE_KEYS = ("plane_sha256", "plane_zct")
@@ -77,6 +98,13 @@ def config_paths(cfg: dict, config_file: str) -> list:
     analysis = cfg.get("analysis")
     if isinstance(analysis, dict) and analysis.get("output_root"):
         out.append(("analysis.output_root", analysis["output_root"]))
+    if cfg.get("analysis_config") and not (isinstance(analysis, dict) and "output_root" in analysis):
+        # the file named by analysis_config can hold an analysis.output_root, a folder ImProc then writes to; a line
+        # in the configuration itself, also "output_root: null", always wins over it (lmproc/analysis.py, settings)
+        raise RecordError(f"{config_file} names an analysis_config and has no output_root line under analysis: the "
+                          "folder for the outputs of the analysis could then come from that file, which this server "
+                          "does not check. Add 'output_root: null' (the session folders) or a folder inside the "
+                          "root folders under analysis")
     duplicates = cfg.get("duplicates")
     if isinstance(duplicates, dict) and duplicates.get("hash_seed_manifest"):
         out.append(("duplicates.hash_seed_manifest", duplicates["hash_seed_manifest"]))
@@ -88,11 +116,17 @@ def config_paths(cfg: dict, config_file: str) -> list:
 MAX_ANSWER_CHARS = 40_000
 
 
+def length(value) -> int:
+    """Characters of a value as a client is sent it."""
+    return len(json.dumps(value, ensure_ascii=False))
+
+
 def fit(out: dict, key: str, total: int) -> dict:
-    """`out` with as many of the rows in out[key] as fit into one answer, and where to go on."""
-    rows, used, kept = out[key], 0, 0
+    """`out` with as many of the rows in out[key] as fit into one answer beside the rest of it, and where to go on."""
+    rows, kept = out[key], 0
+    used = length({k: v for k, v in out.items() if k != key})
     for row in rows:
-        used += len(json.dumps(row, ensure_ascii=False))
+        used += length(row)
         if kept and used > MAX_ANSWER_CHARS:
             break
         kept += 1
@@ -106,18 +140,76 @@ def fit(out: dict, key: str, total: int) -> dict:
     return out
 
 
+def last_that_fit(lines: list) -> list:
+    """The last lines of a log that fit into one answer; one line at least."""
+    used, kept = 0, 0
+    for line in reversed(lines):
+        used += length(line)
+        if kept and used > MAX_ANSWER_CHARS:
+            break
+        kept += 1
+    return lines[len(lines) - kept:]
+
+
+def shorten(out: dict, shown: int = 5) -> dict:
+    """The answer about a job within MAX_ANSWER_CHARS. Lists that say again what stands elsewhere are cut to `shown`
+    entries first, the names of files that were not converted last. The totals beside the lists stay as they are."""
+    def part(*keys):
+        box = out
+        for key in keys:
+            box = box.get(key) or {}
+        return box
+    look, cut = part("source_check", "to_look_at"), part("source_check", "incomplete")
+    for box, key in ((out, "run_log_tail"), (part("series"), "failed_records"), (look, "series_ok"),
+                     (out, "console_tail"), (look, "source_files"), (cut, "source_files"),
+                     (part("source_files_without_image_series"), "source_files"),
+                     (part("source_files_without_pixel_data"), "source_files"),
+                     (part("folders_not_read"), "folders"), (part("unreadable_source_files"), "source_files")):
+        if length(out) <= MAX_ANSWER_CHARS:
+            break
+        if len(box.get(key) or ()) > shown:
+            box[key] = box[key][-shown:] if key.endswith("_tail") else box[key][:shown]
+            out["note_shortened"] = (f"lists were cut to {shown} entries so that the answer is not too long; the totals "
+                                     "are complete. improc_read_records has the rest: series_status, source_checks, "
+                                     "catalog_files, run_log")
+    return out
+
+
+def settled_text(path: str, wait: float = 1.5) -> str:
+    """The text of a table that ImProc may be writing at this moment (it writes the tables in place): read again
+    while the file changes, is empty or ends within a line, for `wait` seconds at most."""
+    end = time.monotonic() + wait
+    while True:
+        before = os.stat(path)
+        with open(path, "rb") as fh:
+            data = fh.read()
+        after = os.stat(path)
+        settled = ((before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size)
+                   and len(data) == after.st_size and data.endswith(b"\n") and abs(time.time() - after.st_mtime) > 0.3)
+        if settled or time.monotonic() > end:
+            return data.decode("utf8", errors="replace")
+        time.sleep(0.1)
+
+
+def table_rows(path: str) -> list:
+    """All rows of a table of ImProc; [] when it is not there."""
+    try:
+        return list(csv.DictReader(io.StringIO(settled_text(path), newline="")))
+    except (OSError, csv.Error):
+        return []
+
+
 def read_table(path: str, offset: int = 0, limit: int = 50) -> dict:
     """Rows of a CSV table as text, exactly as written (no number is parsed)."""
     if not os.path.isfile(path):
         raise RecordError(f"{path} does not exist")
     rows, total = [], 0
-    with open(path, encoding="utf8", newline="") as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            if total >= offset and len(rows) < limit:
-                rows.append(row)
-            total += 1
-        columns = reader.fieldnames or []
+    reader = csv.DictReader(io.StringIO(settled_text(path), newline=""))
+    for row in reader:
+        if total >= offset and len(rows) < limit:
+            rows.append(row)
+        total += 1
+    columns = reader.fieldnames or []
     return fit({"file": path, "columns": columns, "rows_total": total, "offset": offset, "rows": rows}, "rows",
                total)
 
@@ -126,8 +218,9 @@ def read_json(path: str):
     if not os.path.isfile(path):
         raise RecordError(f"{path} does not exist")
     try:
-        with open(path, encoding="utf8") as fh:
-            return json.load(fh)
+        with open(path, "rb") as fh:             # closed again before it is parsed: on Windows a file that is
+            data = fh.read()                     # open cannot be renamed, and ImProc renames its records
+        return json.loads(data.decode("utf8"))
     except (OSError, ValueError) as err:
         raise RecordError(f"{path} cannot be read: {err}") from err
 
@@ -141,65 +234,116 @@ def record_path(row: dict) -> str | None:
     return os.path.join(os.path.dirname(os.path.dirname(out_tif)), "meta", base + ".conversion.json")
 
 
+def of_this_series(rec: dict, row: dict) -> bool:
+    """Whether a conversion record is of the source file and series of this catalogue row. The rule is that of
+    ImProc when it resumes (lmproc/convert.py, _same_source): the path below the source folder (`rel`) must be the
+    same, so the records of an archive that was moved to another drive still count."""
+    def norm(path):
+        return os.path.normcase(os.path.normpath(str(path)))
+    try:
+        if int(float(rec["source_series"])) != int(float(row["series"])):
+            return False
+    except (KeyError, TypeError, ValueError):
+        pass                                     # not recorded: nothing says that it is another series
+    if not rec.get("source"):
+        return True
+    have, rel = norm(rec["source"]), (row.get("rel") or "").strip()
+    if rel:
+        return have == norm(rel) or have.endswith(os.sep + norm(rel))
+    return have == norm(row.get("path"))
+
+
+# What series_status needs of each conversion record, kept while the file stays as it is: a status call during a run
+# of thousands of series then opens only the records that are new. {path: ((time, size), entry, source and series)}
+_READ = {}
+_READ_MAX = 200_000
+
+
+def _record(path: str) -> tuple:
+    """(entry, what the record says about its source) of one conversion record."""
+    st = os.stat(path)
+    key, known = (st.st_mtime_ns, st.st_size), _READ.get(path)
+    if known and known[0] == key:
+        return known[1], known[2]
+    rec = read_json(path)
+    if not isinstance(rec, dict):
+        return {"status": UNREADABLE}, {}
+    entry = {"status": str(rec.get("status"))}
+    for name in ("reason", "error", "converted_utc", "failed_utc", "output_moved_to", "output_set_aside"):
+        if rec.get(name):
+            entry[name] = str(rec[name])[:2000]
+    if rec.get("output"):
+        entry["ome_tiff"] = rec["output"]
+    check = rec.get("source_check")
+    if isinstance(check, dict) and check.get("outcome"):
+        entry["source_check"] = str(check["outcome"])
+        note = check.get("warning") or check.get("reason")
+        if note and entry["source_check"] in LOOK_AT:
+            entry["source_check_note"] = str(note)[:2000]
+    origin = {k: rec.get(k) for k in ("source", "source_series")}
+    if abs(time.time() - st.st_mtime) > 5:       # a file this new can change again without another time or size
+        if len(_READ) >= _READ_MAX:
+            _READ.clear()
+        _READ[path] = (key, entry, origin)
+    return entry, origin
+
+
 def series_status(work_dir: str, roots) -> list:
     """One entry per series that the catalogue marks to convert, with the status its conversion record holds."""
     table = os.path.join(work_dir, "catalog_series.csv")
     if not os.path.isfile(table):
         raise RecordError(f"{table} does not exist: the catalogue step has not written it")
     out = []
-    with open(table, encoding="utf8", newline="") as fh:
-        for row in csv.DictReader(fh):
-            if row.get("action") != "convert":
-                continue
-            entry = {"out_base": row.get("out_base"), "source": row.get("path"), "series": row.get("series"),
-                     "out_folder": row.get("out_folder"), "ome_tiff": row.get("out_tif")}
-            path = record_path(row)
-            entry["record"] = path
-            if path is None or not os.path.isabs(path) or not roots.contains(path):
-                entry["status"] = OUTSIDE if path else NO_RECORD
-            elif not os.path.isfile(path):
-                entry["status"] = NO_RECORD
-            else:
-                try:
-                    rec = read_json(path)
-                    entry["status"] = str(rec.get("status")) if isinstance(rec, dict) else UNREADABLE
-                    if isinstance(rec, dict):
-                        for key in ("reason", "error", "converted_utc", "output_moved_to", "output_set_aside"):
-                            if rec.get(key):
-                                entry[key] = str(rec[key])[:2000]
-                        if rec.get("output"):
-                            entry["ome_tiff"] = rec["output"]
-                        check = rec.get("source_check")
-                        if isinstance(check, dict) and check.get("outcome"):
-                            entry["source_check"] = str(check["outcome"])
-                            note = check.get("warning") or check.get("reason")
-                            if note and entry["source_check"] in LOOK_AT:
-                                entry["source_check_note"] = str(note)[:2000]
-                except RecordError:
-                    entry["status"] = UNREADABLE
-            entry["verified"] = entry["status"] == VERIFIED
-            if entry["status"] in MEANINGS:
-                entry["meaning"] = MEANINGS[entry["status"]]
-            if entry["verified"] and entry.get("source_check") in LOOK_AT:
-                entry["look_at"] = True                     # verified against the source as it was read; see LOOK_AT
-            out.append(entry)
+    for row in table_rows(table):
+        if row.get("action") != "convert":
+            continue
+        entry = {"out_base": row.get("out_base"), "source": row.get("path"), "series": row.get("series"),
+                 "out_folder": row.get("out_folder"), "ome_tiff": row.get("out_tif")}
+        path = record_path(row)
+        entry["record"] = path
+        if path is None or not os.path.isabs(path) or not roots.contains(path):
+            entry["status"] = OUTSIDE if path else NO_RECORD
+        else:
+            try:
+                found, origin = _record(path)
+                entry.update(found)
+                if entry["status"] == VERIFIED and not of_this_series(origin, row):
+                    entry.update(status=OTHER_SOURCE, record_source=origin["source"],
+                                 record_series=origin["source_series"])
+            except (RecordError, OSError):       # not there, or moved aside between two looks at it
+                entry["status"] = UNREADABLE if os.path.isfile(path) else NO_RECORD
+        entry["verified"] = entry["status"] == VERIFIED
+        if entry["status"] in MEANINGS:
+            entry["meaning"] = MEANINGS[entry["status"]]
+        if entry["verified"] and entry.get("source_check") in LOOK_AT:
+            entry["look_at"] = True                      # verified against the source as it was read; see LOOK_AT
+        out.append(entry)
     return out
 
 
-def unreadable_sources(work_dir: str, shown: int = 20) -> dict:
-    """The vendor files that ImProc's catalogue could not open (file_class "unreadable" in catalog_files.csv);
-    {} when there is none or no catalogue. A source file that is cut short can show up here, not as refused."""
-    table = os.path.join(work_dir, "catalog_files.csv")
-    try:
-        with open(table, encoding="utf8", newline="") as fh:
-            rows = [r for r in csv.DictReader(fh) if r.get("file_class") == "unreadable"]
-    except (OSError, UnicodeDecodeError, csv.Error):
-        return {}
-    if not rows:
-        return {}
-    return {"meaning": UNREADABLE_TEXT, "source_files_total": len(rows),
-            "source_files": [{"path": r.get("path"), "reason": (r.get("reason") or "")[:500]}
-                             for r in rows[:shown]]}
+def not_taken_in(work_dir: str, tables=("catalog_files.csv", "access_denied.csv"), shown: int = 20) -> dict:
+    """What the catalogue step did not take in, from those of its tables that are named in `tables`: vendor files
+    that it could not open, files without an image series, files without their pixel files, and source folders that
+    it could not read. Only what there is; {} when there is nothing."""
+    unread, empty, no_pixels = [], [], []
+    for row in table_rows(os.path.join(work_dir, "catalog_files.csv")) if "catalog_files.csv" in tables else ():
+        reason = row.get("reason") or ""
+        entry = {"path": row.get("path"), "reason": reason[:500]}
+        if row.get("file_class") == "unreadable":
+            (empty if reason.startswith(NO_SERIES) else unread).append(entry)
+        elif row.get("file_class") == "header_only":
+            no_pixels.append({**entry, "converted_copy": row.get("converted_copy") or None})
+    denied = [{"path": row.get("path"), "error": (row.get("error") or "")[:500]} for row in
+              (table_rows(os.path.join(work_dir, "access_denied.csv")) if "access_denied.csv" in tables else ())]
+    out = {}
+    for key, text, rows in (("unreadable_source_files", UNREADABLE_TEXT, unread),
+                            ("source_files_without_image_series", NO_SERIES_TEXT, empty),
+                            ("source_files_without_pixel_data", NO_PIXELS_TEXT, no_pixels)):
+        if rows:
+            out[key] = {"meaning": text, "source_files_total": len(rows), "source_files": rows[:shown]}
+    if denied:
+        out["folders_not_read"] = {"meaning": DENIED_TEXT, "folders_total": len(denied), "folders": denied[:shown]}
+    return out
 
 
 def started(text) -> float:
@@ -212,24 +356,34 @@ def started(text) -> float:
 
 def written_since(entry: dict, since: float) -> bool:
     """Whether the conversion record of `entry` (of series_status) was written after the second of the time
-    `since` (seconds since 1970): by converted_utc of the record, else by the time of the record file.
+    `since` (seconds since 1970): by the time in the record (converted_utc, when the conversion of the series began,
+    or failed_utc of one that did not pass), else by the time of the record file.
 
-    Both times are known to the whole second only, so a record of the second in which the job started cannot be
-    told from one of an earlier run. It is taken as older: a running job may then count a record of its own too
-    late, but never one of an earlier run as its own."""
+    The times in the records are whole seconds. When that second is the one in which the job started, the time of the
+    file decides: an earlier run on the same work_dir had ended by then, so its record was written in that second or
+    before. A record that was begun and written within that second cannot be told from one of an earlier run and is
+    taken as older: a job may then leave out a record of its own, but does not count an earlier one."""
     if entry["status"] in (NO_RECORD, OUTSIDE):
         return False
     since = int(since)
-    try:
-        when = dt.datetime.fromisoformat(entry["converted_utc"].replace("Z", "+00:00"))
+    for key in ("converted_utc", "failed_utc"):
+        try:
+            when = dt.datetime.fromisoformat(entry[key].replace("Z", "+00:00"))
+        except (KeyError, ValueError, AttributeError):
+            continue
         if when.tzinfo is None:
             when = when.replace(tzinfo=dt.timezone.utc)
-        return int(when.timestamp()) > since
-    except (KeyError, ValueError, AttributeError):
-        pass
+        if int(when.timestamp()) > since:
+            return True
+        if int(when.timestamp()) == since:
+            break
+        # ImProc changes one kind of record later and leaves its time: it adds the error to FAILED_NOT_CONVERTED
+        # when the new conversion has failed. Only the time of the file shows that
+        if not (entry["status"] == NOT_CONVERTED and entry.get("error")):
+            return False
     try:
         return int(os.path.getmtime(entry["record"])) > since
-    except (OSError, TypeError):
+    except (KeyError, OSError, TypeError):
         return False
 
 
@@ -247,21 +401,25 @@ def count_status(entries: list) -> dict:
     return out
 
 
-def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = False) -> dict:
+def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = False, table: bool = True,
+                 catalogued: list | None = None) -> dict:
     """What ImProc's check of the source files says that a reader must be told: files that are incomplete, and
     files that ImProc marked although their series have status ok. Read from the conversion records (`entries`
     of series_status), from <work_dir>/source_checks.csv and, with summary=True, from reports/summary.json;
-    {} when there is nothing."""
-    files, table = [], os.path.join(work_dir, "source_checks.csv")
-    if os.path.isfile(table):
-        try:
-            with open(table, encoding="utf8", newline="") as fh:
-                files = [r for r in csv.DictReader(fh) if r.get("outcome") in LOOK_AT]
-        except (OSError, UnicodeDecodeError, csv.Error):
-            files = []
+    {} when there is nothing.
+    table=False: source_checks.csv is of an earlier run (ImProc writes it at the end of the convert step) and is left
+    out; incomplete files are then named from the records. catalogued: the series of the whole catalogue, when
+    `entries` is a part of them; ImProc keeps the rows of files that are no longer in the sources, and those are not
+    reported."""
+    known = {e["source"] for e in (entries if catalogued is None else catalogued)}
+    files = [r for r in (table_rows(os.path.join(work_dir, "source_checks.csv")) if table else ())
+             if r.get("outcome") in LOOK_AT and r.get("path") in known]
     out = {}
     refused = [e for e in entries if e["status"] == SOURCE_REFUSED]
     cut = [r for r in files if r.get("outcome") == INCOMPLETE]
+    if not table:
+        for source, reason in {e["source"]: e.get("reason", "") for e in refused}.items():
+            cut.append({"path": source, "outcome": INCOMPLETE, "reason": reason})
     if refused or cut:
         out["incomplete"] = {"meaning": INCOMPLETE_TEXT, "series_refused": len(refused),
                              "source_files_total": len(cut), "source_files": cut[:shown]}
@@ -307,6 +465,29 @@ def set_aside(folders: list, kind: str, roots) -> list:
                 found.update(os.path.join(folder, n) for n in names
                              if parts[-1] == FAILED_DIR or n.endswith(FAILED_SUFFIX))
     return sorted(found)
+
+
+def part_of_record(record: dict, offset: int, limit: int) -> dict:
+    """The full conversion record, or, when it is too long for one answer, the record with the per-plane lists from
+    `offset` on. The two lists have one entry per plane in the same order."""
+    if length(record) <= MAX_ANSWER_CHARS:
+        return {"record_content": record}
+    lists = {k: v for k, v in record.items() if k in PER_PLANE_KEYS and isinstance(v, list)}
+    planes = max((len(v) for v in lists.values()), default=0)
+    left = MAX_ANSWER_CHARS - length({k: v for k, v in record.items() if k not in lists})
+    kept = 0
+    for i in range(offset, min(offset + limit, planes)):
+        left -= sum(length(v[i]) + 2 for v in lists.values() if i < len(v))
+        if kept and left < 0:
+            break
+        kept += 1
+    out = {"record_content": {k: v[offset:offset + kept] if k in lists else v for k, v in record.items()},
+           "planes_total": planes, "offset": offset, "planes_returned": kept}
+    if kept and offset + kept < planes:
+        out["next_offset"] = offset + kept
+        out["note_rows"] = (f"{', '.join(lists)}: planes {offset} to {offset + kept - 1} of {planes} (counted from 0); "
+                            f"ask again with offset={offset + kept} for the next ones")
+    return out
 
 
 def short_record(record: dict) -> dict:

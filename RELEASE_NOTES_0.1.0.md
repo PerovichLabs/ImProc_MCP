@@ -28,8 +28,8 @@ names ImProc 1.3.0 ran with the server as it was for ImProc 1.3.0.
   records (`run.log`, and `versions.git_commit` in each `conversion.json`).
   `git` must be on the `PATH` the server is started with.
 - `requirements-improc.txt` installs the same version from PyPI without a
-  clone. The records then hold the version but no commit (`git None`). This
-  route is not run in the tests.
+  clone. The records then hold the version but no commit (`git None`). The
+  tests run the same code installed from a wheel, not the file from PyPI.
 
 Java and Bio-Formats come from the environment file in both cases; pip alone
 does not provide them.
@@ -67,40 +67,91 @@ passed), except the two under "After 38e30f01" below:
   (`python -m lmproc.tools.check_sources <paths> [--counts]`, reads only).
 - `server.py`: the tool descriptions and the instructions say the above.
 
-After 38e30f01 (tested against the tests' stand-in for ImProc and, on Linux,
-with the real ImProc 1.3.1 on one small Leica file; not on a workstation):
+After 38e30f01 (tested against the tests' stand-in for ImProc and, where it
+says "real", also on Linux with the real ImProc 1.3.1; not on a workstation):
 
-- `api.py`, `records.py`: while a catalogue or conversion job is running,
-  `series.verified_ok`, `not_verified` and `by_status` count only the
-  conversion records written since the job started; the records of earlier
-  runs are counted apart in `series.records_of_earlier_runs`, and
-  `series.note` says so. After the job has ended the counts are as before
-  (every record), and the note says that they include earlier runs.
-  The times are known to the whole second. A record of the second in which
-  the job started counts as one of an earlier run: a running job may count
-  a record of its own late, but never an earlier one as its own
-  (`records.written_since`; changed after b96534d6, where such a record
-  counted as the job's own).
-- `api.py`, `records.py`: when `catalog_files.csv` lists files of
-  `file_class` `unreadable`, the answer of the job and
-  `improc_read_records` `what=overview` hold `unreadable_source_files`
-  (paths and reasons) and suggest `improc_check_sources`; with exit code 1,
-  `exit_code_meaning` names them.
-- `server.py`: the tool descriptions and the instructions say this.
-- `api.py`, `records.py`: an answer of `improc_read_records` holds no more
-  rows than about 40,000 characters, and names the next row in `next_offset`.
-  Before, 50 rows of `catalog_series` came to 170,000 characters, which
-  Claude Code does not pass on to a model.
-- `api.py`: when the Python that is to run ImProc has no ImProc, a tool that
-  would run it refuses and says so. Before, `improc_verify_output` and
-  `improc_check_sources` ended with exit code 1, which reads as a failed check.
-- `server.py`: every tool has a title and hints (reads only, may replace,
-  stays on this computer), which clients use to decide when to ask.
+Counts of a run (`api.py`, `records.py`, `_runjob.py`)
+
+- While a job is running, `series.verified_ok`, `not_verified` and
+  `by_status` count only the conversion records written since it started
+  (real). Older records are in `records_of_earlier_runs`; series without a
+  record in `no_record_yet`; series whose earlier output was moved aside and
+  not yet replaced in `waiting_output_moved_aside`. After the end every
+  record counts, and `records_written_by_this_job` holds the new ones.
+- The times in the records are whole seconds. For a record of the second in
+  which the job started, the time of its file decides; one that was also
+  written within that second counts as earlier. (At b96534d6 such a record
+  counted as the job's own.)
+- The tables `catalog_files.csv`, `access_denied.csv` and
+  `source_checks.csv` of an earlier run are not reported as findings of a
+  job that has not written its own. The job record holds the time and size
+  of the tables before and after the run for this.
+- A job whose `work_dir` was used by a later run says so (`later_run`).
+- A record of another source file or series under the same output name gets
+  the status `RECORD_OF_ANOTHER_SOURCE` and is not counted as verified.
+- `improc_read_records` names a job that is running (`running_job`). With a
+  status as `name`, `what=series_status` still counts all series.
+
+Files that the catalogue leaves out (`api.py`, `records.py`)
+
+- `unreadable_source_files`: files that ImProc could not open, with
+  `improc_check_sources` as the next step (real). A file without any image
+  series is no longer among them; it is in
+  `source_files_without_image_series`.
+- `source_files_without_pixel_data`: files whose pixel files are missing.
+  ImProc ends with exit code 0 for them.
+- `folders_not_read`: source folders that are not there or not readable.
+
+Checks that did not run (`api.py`)
+
+- When the Python that is to run ImProc has no ImProc, or does not work, a
+  tool that would run it refuses and says so. Before, `improc_verify_output`
+  and `improc_check_sources` ended with exit code 1, which reads as a failed
+  check. ImProc is not looked for in the folder the server was started in.
+- When a check ends with an error of Python (exit code 1), the answer says
+  that this is not a result.
+- The meanings of exit code 0 of `improc_verify_output` and
+  `improc_check_sources` say what the code does not cover: a changed run
+  record, and files that ImProc has no check for.
+
+Jobs (`_runjob.py`, `jobs.py`, `api.py`)
+
+- A job that does not report while its command still runs is shown as `lost`
+  with `command_still_runs`, and can be cancelled. An attempt to stop a
+  command is repeated until it has ended.
+- The age of a report is taken from its text, not from the time of the file.
+- The answer about a stopped run with `force` says that only another run
+  with `force` replaces the series it did not reach.
+- `improc_qa` is refused while a run is going on in the same `work_dir`.
+
+Answers (`api.py`, `records.py`, `server.py`)
+
+- An answer holds at most about 40,000 characters. Tables and long records
+  come in parts with `next_offset`; the lists in the answer about a job are
+  cut and their totals are not. Before, 50 rows of `catalog_series` came to
+  170,000 characters, which Claude Code does not pass on to a model.
+- Every tool has a title and hints (reads only, may replace, stays on this
+  computer), which clients use to decide when to ask.
+- A file that cannot be read gives an error with its reason.
+- A configuration with `analysis_config` is refused unless it has a line
+  `output_root` under `analysis`: the folder for the outputs of the analysis
+  could otherwise come from a file that this server does not check.
+- The tool descriptions and the instructions say all of this.
+
+Tests
+
+- The test of a heartbeat that cannot be written no longer depends on the
+  speed of the computer: its command ends when the process that watches it
+  has tried three times.
+- Continuous integration runs the ten tests with the real ImProc twice, with
+  ImProc installed from the clone at the tag and from a wheel built from it.
+  `IMPROC_MCP_REAL_COMMIT` says which commit the records must name (`none`
+  for the wheel).
 
 1. The server's own tests against a stand-in for ImProc (no Java needed),
    with Python 3.11 and 3.13, and the same tests in ImProc's environment.
-   The tests with the real ImProc are skipped here, and the test of an
-   environment without ImProc is skipped in ImProc's environment.
+   The tests with the real ImProc are skipped here, and the three tests of
+   a Python without ImProc are skipped in ImProc's environment.
 2. The real ImProc 1.3.0, in the environment built from
    `environment-lmproc.yml` at the tag (Python 3.11, Bio-Formats 8.0.0,
    OpenJDK 17), driven through the MCP Python SDK client over stdio, on one
@@ -196,7 +247,7 @@ with the real ImProc 1.3.1 on one small Leica file; not on a workstation):
 - `improc_convert` with the render, analyse and report steps, `improc_qa`
   and `improc_list_jobs`, against the real ImProc (only against the
   stand-in).
-- The install from PyPI (`requirements-improc.txt`).
+- ImProc installed from PyPI (`requirements-improc.txt`).
 - macOS.
 
 ## Known limits

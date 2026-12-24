@@ -23,9 +23,10 @@ NOT_YET_TEXT = ("the process that runs ImProc has not reported yet; if it does n
 
 RUNNING, FINISHED, CANCELLED, LOST = "running", "finished", "cancelled", "lost"
 
-LOST_TEXT = ("The process that ran ImProc ended without recording an exit code (the computer was shut down, or the "
-             "process was stopped from outside). Nothing is known about the result beyond ImProc's own records; "
-             "treat the run as failed and run it again: ImProc resumes and skips the series it had verified.")
+LOST_TEXT = (f"The process that runs ImProc has not reported for more than {int(HEARTBEAT_MAX_AGE)} s and left no exit "
+             "code: most likely it ended (the computer was shut down, or the process was stopped from outside). "
+             "Nothing is known about the result beyond ImProc's own records; treat the run as failed and run it again: "
+             "ImProc resumes and skips the series it had verified.")
 
 
 class JobError(Exception):
@@ -99,6 +100,7 @@ def _start_breakaway(runner: list, folder: str) -> None:
         proc.stdin.write(b"go\n")
     finally:
         proc.stdin.close()                 # without "go" the runner ends and has done nothing
+
 
 def _start_wmi(runner: list, folder: str) -> None:
     """Win32_Process.Create with the environment of this server (a process made by WMI does not inherit it)."""
@@ -183,13 +185,18 @@ class JobStore:
                 end = json.load(fh)
             job.update(state=CANCELLED if end.get("cancelled") else FINISHED, exit_code=end.get("exit_code"),
                        ended_utc=end.get("ended_utc"))
-            for key in ("error", "heartbeat_problems"):
+            for key in ("error", "heartbeat_problems", "tables_after"):
                 if end.get(key):
                     job[key] = end[key]
             return job
         beat = os.path.join(folder, "heartbeat")
         if os.path.isfile(beat):
-            alive = time.time() - os.path.getmtime(beat) <= HEARTBEAT_MAX_AGE
+            try:                            # the runner's own clock; on a share the file time is the server's
+                with open(beat, encoding="utf8") as fh:
+                    last = dt.datetime.fromisoformat(fh.read().strip()).timestamp()
+            except (OSError, ValueError):   # the file is empty for a moment while it is written
+                last = os.path.getmtime(beat)
+            alive = time.time() - last <= HEARTBEAT_MAX_AGE
         else:
             alive = time.time() - os.path.getmtime(os.path.join(folder, "job.json")) <= START_MAX_AGE
             if alive:
@@ -209,7 +216,8 @@ class JobStore:
 
     def cancel(self, job_id: str) -> dict:
         folder = self.folder(job_id)
-        if self.get(job_id)["state"] == RUNNING:
+        # also for a job shown as lost: its command may go on, and only the reports of it be missing
+        if self.get(job_id)["state"] in (RUNNING, LOST):
             with open(os.path.join(folder, "cancel"), "w", encoding="utf8") as fh:
                 fh.write(utc_now())
         return self.get(job_id)

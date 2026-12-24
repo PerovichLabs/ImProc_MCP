@@ -5,10 +5,10 @@ improc_mcp._runjob -- runs one ImProc command and records how it ended.
     python -m improc_mcp._runjob <job folder> [--hold]
 
 Started by the server, detached from it, so that a conversion of several hours does not end when the client
-closes the server. Reads <job folder>/job.json (keys: command, env, lock_file), runs the command with its output
+closes the server. Reads <job folder>/job.json (keys: command, env, lock_file, work_dir), runs the command with its output
 in <job folder>/console.txt, rewrites <job folder>/heartbeat every second while the command runs, stops the
 command when <job folder>/cancel appears, and at the end writes <job folder>/exit.json (exit_code, ended_utc,
-cancelled). The exit code is the one of the ImProc command, unchanged.
+cancelled, tables_after). The exit code is the one of the ImProc command, unchanged.
 
 lock_file: a file this process keeps locked (an operating-system lock, gone with the process) for as long as the
 command runs, so that no second command is started on the same work_dir. If it is locked already, nothing is run.
@@ -79,6 +79,24 @@ def write_exit(folder: str, record: dict) -> None:
             return
         except OSError:
             time.sleep(1.0)
+
+
+# The tables in work_dir that a run replaces: the catalogue step the first three, the convert step the last one.
+RUN_TABLES = ("access_denied.csv", "catalog_files.csv", "catalog_series.csv", "source_checks.csv")
+
+
+def table_stamps(work_dir: str) -> dict:
+    """Time and size of each of RUN_TABLES as text, None for one that is not there. ImProc leaves the tables of an
+    earlier run in place until it writes its own; a stamp taken before and one taken after a run tell which are
+    its own. Stamps are only compared with each other, so it does not matter whose clock made them."""
+    out = {}
+    for name in RUN_TABLES:
+        try:
+            st = os.stat(os.path.join(work_dir, name))
+            out[name] = f"{st.st_mtime_ns} {st.st_size}"
+        except OSError:
+            out[name] = None
+    return out
 
 
 def utc_now() -> str:
@@ -159,7 +177,7 @@ def main(argv=None) -> int:
                 except subprocess.TimeoutExpired:
                     pass
                 try:
-                    if not record["cancelled"] and os.path.exists(cancel):
+                    if os.path.exists(cancel):         # in every turn: an attempt to stop the command can fail
                         record["cancelled"] = True
                         stop_tree(proc)
                 except OSError:
@@ -174,6 +192,8 @@ def main(argv=None) -> int:
             record["error"] = (f"{record['error']}; the command (process {proc.pid}) was still running, its exit "
                                "code is not known")
         record["ended_utc"] = utc_now()
+        if job.get("work_dir"):
+            record["tables_after"] = table_stamps(job["work_dir"])       # while the lock still keeps others out
         write_exit(folder, record)
         if lock is not None:
             release_lock(lock, lock_file)

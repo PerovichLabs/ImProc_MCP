@@ -241,10 +241,12 @@ def test_read_records(real):
     commit = content["versions"]["git_commit"]
     if IMPROC_COMMIT == "none":
         assert commit is None, f"the record names commit {commit!r}, but ImProc is installed from a wheel"
-    elif IMPROC_COMMIT or commit is not None:
-        assert commit and IMPROC_COMMIT.startswith(commit if IMPROC_COMMIT else ""), \
-            f"the record names commit {commit!r}"
-        assert len(commit) >= 7 and set(commit) <= set("0123456789abcdef")
+    elif IMPROC_COMMIT:              # a clone with changed files names "<commit>-dirty": not the commit under test
+        assert commit and len(commit) >= 7 and IMPROC_COMMIT.startswith(commit), \
+            f"the record names commit {commit!r}, not {IMPROC_COMMIT}"
+    elif commit is not None:
+        name = commit.removesuffix("-dirty")
+        assert len(name) >= 7 and set(name) <= set("0123456789abcdef"), f"the record names commit {commit!r}"
     log = "\n".join(read["run_log"]["last_lines"])
     assert f"lmproc {IMPROC_VERSION} git {commit}" in log
 
@@ -329,6 +331,10 @@ def test_job_goes_on_when_the_client_is_closed(real):
         return job
 
     job = real.talk(start)                       # the client and its server are closed here
+    # what lies there is of earlier runs, and is not counted as done by this one
+    counts = job["series"]
+    assert counts["verified_ok"] == 0 and counts["failed_records_total"] == 0
+    assert sum(counts["records_of_earlier_runs"].values()) == counts["to_convert"] == len(real.series)
     with open(os.path.join(real.state, job["job_id"], "job.json"), encoding="utf8") as fh:
         method = json.load(fh)["start"]["method"]
     print("start.method:", method)
@@ -342,4 +348,6 @@ def test_job_goes_on_when_the_client_is_closed(real):
     end, series = real.talk(later)               # a server started later finds the job and its result
     assert end["state"] == "finished" and end["exit_code"] == 0 and end["ok"] is True
     assert end["start"]["method"] == method
+    assert end["series"]["records_written_by_this_job"] == {"ok": len(real.series)}
+    assert end["plain_success"] is True and "later_run" not in end
     assert series["verified_ok"] == series["to_convert"] == len(real.series)
