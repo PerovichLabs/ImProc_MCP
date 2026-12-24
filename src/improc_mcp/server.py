@@ -43,7 +43,8 @@ the status is ok: name the files, to be compared with those the microscope saved
 - REFUSED_INCOMPLETE_SOURCE, source_check.incomplete = the source file is cut short and must be copied again. It is no \
 crash; do not advise running it again unchanged.
 - Name what the catalogue left out, for it is in no count: unreadable_source_files, folders_not_read, \
-source_files_without_pixel_data, source_files_taken_for_thumbnails, series_without_a_date, series_left_out.
+source_files_without_pixel_data, source_files_taken_for_thumbnails, series_without_a_date, series_left_out; of \
+files_left_out the images in formats that ImProc does not take.
 - NO_RECORD after exit code 1 can be an error that is only in run.log: improc_read_records what=run_log, name=ERROR.
 - While a conversion runs, "series" counts the records written since its start; records_of_earlier_runs are not its \
 results and waiting_output_moved_aside no failures. With "later_run" the counts are of now, not of that job.
@@ -84,7 +85,8 @@ def build(api: Api) -> MCPServer:
         """Write a new run configuration: ImProc's own template with the five required lines filled in
         (sources, output_root, work_dir, config_dir, timezone). Never overwrites a file. work_dir defaults to
         <output_root>/_pipeline, config_dir to the folder of config_file. timezone is an IANA name: the zone the
-        microscope computers were set to. output_root must lie outside every source folder."""
+        microscope computers were set to. output_root, work_dir and config_dir must lie outside every source
+        folder, or ImProc refuses each run: a config_file beside the images needs a config_dir elsewhere."""
         return await call(api.new_config, config_file, sources, output_root, timezone, work_dir, config_dir)
 
     @mcp.tool(**hints("Catalogue the source folders", read_only=False, destructive=True))

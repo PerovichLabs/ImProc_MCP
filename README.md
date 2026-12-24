@@ -118,10 +118,10 @@ configuration and shows in its answers is the path as it was given (made absolut
 letter stays a drive letter. On Windows the prefix `\\?\` (and `\\?\UNC\`) is accepted and removed. The paths inside a
 configuration file (`sources`, `output_root`, `work_dir`, `config_dir`) are checked the same way before ImProc is
 started. Three settings name something that ImProc only reads and that is not checked: the files `analysis_config` and
-`render.scale_bar.font_path`, and the folders of
-`analysis.flim.ptu.search_dirs` (FLIM exports in PTU format). The file named by `analysis_config` can itself name a folder for the outputs of the analysis, so a
-configuration with `analysis_config` is accepted only when it has a line `output_root` of its own under `analysis`, which
-ImProc then uses (`output_root: null` stands for the session folders).
+`render.scale_bar.font_path`, and the folders of `analysis.flim.ptu.search_dirs` (FLIM exports in PTU format). The file
+named by `analysis_config` can itself name a folder for the outputs of the analysis, so a configuration with
+`analysis_config` is accepted only when it has a line `output_root` of its own under `analysis`, which ImProc then uses
+(`output_root: null` stands for the session folders).
 
 ### Client configuration
 
@@ -302,6 +302,7 @@ These are in no count of series, so the answer of the job and `improc_read_recor
 | `source_files_without_pixel_data` | The file is there and its pixel files are not, for example a `.vsi` without its folder of `.ets` files. (No reason against `plain_success` when a converted file of the same name lies elsewhere in the sources.) | **0** |
 | `source_files_taken_for_thumbnails` | The file holds nothing but 8-bit colour images of at most 1024 x 1024 pixels, which ImProc takes for thumbnails. | **0** |
 | `series_left_out` | How many single series a rule leaves out, by action: `skip:thumbnail`, `skip:lasx_derived`, `skip:duplicate-series`. | 0 |
+| `files_left_out` | How many files ImProc never converts, by class and ending: `other` (it takes only `.vsi`, `.lif`, `.oif`, `.oib`, `.oir`, `.czi`, `.nd2`, `.lsm` and `.ims`), `derived_tif` (every `.tif`, taken for an export) and `duplicate`. | 0 |
 | `source_files_without_image_series` | The file holds no image, for example an empty LAS X project. | 0 |
 
 Outputs that did not pass are in `tif/_failed/` and files that a later run replaced are in folders
@@ -316,6 +317,8 @@ is counted as a converted series. For `improc_verify_output` this means:
 
 ### Limits
 
+- ImProc refuses output paths of more than 250 characters, also on Windows with `LongPathsEnabled` = 1: exit code 1, and
+  `run.log` says by how much `output_root` must be shortened.
 - `jobs` is the number of source files converted at the same time, each in its own process with its own Java
   virtual machine (ImProc's `--jobs`; the number of workers is the smaller of `jobs` and the number of files).
   It does not split the series of one file: one large file with many series uses one worker whatever `jobs` is.
@@ -344,10 +347,10 @@ python -m pytest
 
 The tests need neither ImProc nor Java, and they also pass in the environment that has ImProc (three tests, of a
 Python without ImProc, are skipped there). They run the server against a stand-in for ImProc's command line
-(`tests/fake_improc`) that writes records and tables with the names and columns that the server reads, simpler
-manifests, and returns the same exit codes, on made-up files. They test this server: the root check, the jobs, the reading of records and the pass-through of
-exit codes. They do not test ImProc and they read no vendor file. Continuous integration runs them on Linux and
-Windows, with Python 3.11 and 3.13 and once more in ImProc's environment.
+(`tests/fake_improc`), on made-up files: it writes records and tables with the names and columns that the server reads,
+and simpler manifests, and it returns the same exit codes. They test this server: the root check, the jobs, the reading
+of records and the pass-through of exit codes. They do not test ImProc and they read no vendor file. Continuous
+integration runs them on Linux and Windows, with Python 3.11 and 3.13 and once more in ImProc's environment.
 
 The test of a job whose heartbeat cannot be written does not depend on the speed of the computer: its command ends when
 the process that watches it has tried three times, and not after a fixed time. Most tests that look at a run while it
@@ -418,7 +421,8 @@ Not tested, unless the page of the release says otherwise:
 - ImProc installed from PyPI, on Windows (on Linux the ten tests with the real ImProc passed with it; continuous
   integration tests the same code installed from a wheel, see [Tests](#tests));
 - macOS;
-- real `.ims` and `.oif` files, and the `render` and `analyse` steps with `improc_qa`, through the server;
+- real `.ims` and `.oif` files through the server;
+- the steps `render` and `analyse` and `improc_qa` after them, beyond one small file on Linux;
 - a conversion through a junction, or from a configuration that holds paths in the `\\?\` form.
 
 ## Citation

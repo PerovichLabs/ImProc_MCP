@@ -71,6 +71,12 @@ SKIPPED_TEXT = ("how many series the catalogue leaves out by a rule (catalog_ser
                 "(it can be a real one), skip:lasx_derived = a product of an analysis in LAS X, skip:duplicate-series = "
                 "the same pixels are converted from another file, skip:class-not-in-include_classes = left out by "
                 "include_classes in the configuration")
+BY_RULE = ("other", "derived_tif", "duplicate")       # the classes of catalog_files.csv that ImProc never converts
+FILES_OUT_TEXT = ("how many files the catalogue lists and never converts, by class and by the ending of the name "
+                  "(catalog_files.csv, column file_class); the exit code does not say so. other = no file type that ImProc "
+                  "takes: it takes .vsi, .lif, .oif, .oib, .oir, .czi, .nd2, .lsm and .ims, so an image in another "
+                  "microscope format is here, beside texts and pictures. derived_tif = every .tif and .tiff, taken for an "
+                  "export and not opened. duplicate = the same images are converted from another file")
 DENIED_TEXT = ("source folders that ImProc could not read or that are not there (access_denied.csv), for example on a "
                "network drive that is not connected. Nothing below them was catalogued or converted; the catalogue "
                "step ends with exit code 1 for them")
@@ -370,9 +376,9 @@ def not_taken_in(work_dir: str, tables=("catalog_files.csv", "catalog_series.csv
                  shown: int = 20) -> dict:
     """What the catalogue step did not take in, from those of its tables that are named in `tables`: vendor files
     that it could not open, files without an image series, files without their pixel files or taken for thumbnails,
-    series that are held back or left out, and source folders that it could not read. Only what there is; {} when
-    there is nothing."""
-    unread, empty, no_pixels, small, held, skipped = [], [], [], [], [], {}
+    series that are held back or left out, files of the classes that ImProc never converts, and source folders that it
+    could not read. Only what there is; {} when there is nothing."""
+    unread, empty, no_pixels, small, held, skipped, by_rule = [], [], [], [], [], {}, {}
     for row in table_rows(os.path.join(work_dir, "catalog_files.csv")) if "catalog_files.csv" in tables else ():
         reason = row.get("reason") or ""
         entry = {"path": row.get("path"), "reason": reason[:500]}
@@ -381,6 +387,11 @@ def not_taken_in(work_dir: str, tables=("catalog_files.csv", "catalog_series.csv
         elif row.get("file_class") == "header_only":
             whole = reason == THUMBNAIL and not str(row.get("path")).lower().endswith(".vsi")
             (small if whole else no_pixels).append({**entry, "converted_copy": row.get("converted_copy") or None})
+        elif row.get("file_class") in BY_RULE:
+            ends = by_rule.setdefault(row["file_class"], {})
+            end = os.path.splitext(row.get("path") or "")[1].lower() or "(none)"
+            end = end if end in ends or len(ends) < 20 else "(others)"
+            ends[end] = ends.get(end, 0) + 1
     for row in table_rows(os.path.join(work_dir, "catalog_series.csv")) if "catalog_series.csv" in tables else ():
         action = row.get("action") or ""
         if action == NO_DATE:
@@ -402,6 +413,8 @@ def not_taken_in(work_dir: str, tables=("catalog_files.csv", "catalog_series.csv
         out["series_without_a_date"] = {"meaning": NO_DATE_TEXT, "series_total": len(held), "series": held[:shown]}
     if skipped:
         out["series_left_out"] = {"meaning": SKIPPED_TEXT, "by_action": skipped}
+    if by_rule:
+        out["files_left_out"] = {"meaning": FILES_OUT_TEXT, "by_class": by_rule}
     if denied:
         out["folders_not_read"] = {"meaning": DENIED_TEXT, "folders_total": len(denied), "folders": denied[:shown]}
     return out

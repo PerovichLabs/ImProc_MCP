@@ -68,6 +68,25 @@ def test_series_left_out_by_a_rule_are_counted(site):
     assert run["series_left_out"]["by_action"] == {"skip:duplicate-series": 1} and run["plain_success"] is True
 
 
+def test_files_of_other_types_are_counted_by_their_ending(site):
+    site.source("a", ["s1"])
+    for name in ("cells.STK", "old.zvi", "more.zvi", "export.tif", "notes"):
+        open(os.path.join(site.data, name), "w").close()
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["files_left_out"]["by_class"] == {"other": {".stk": 1, ".zvi": 2, "(none)": 1}, "derived_tif": {".tif": 1}}
+    assert ".lsm and .ims" in run["files_left_out"]["meaning"]
+    assert run["exit_code"] == 0 and run["plain_success"] is True               # texts and exports are no fault
+    assert site.api.read_records(site.config)["files_left_out"] == run["files_left_out"]
+
+
+def test_the_endings_of_the_files_left_out_do_not_fill_the_answer(tmp_path):
+    with open(tmp_path / "catalog_files.csv", "w", encoding="utf8") as fh:
+        fh.write("path,file_class,reason,converted_copy\n" + "".join(f"x.e{i},other,,\n" for i in range(50)))
+    ends = records.not_taken_in(str(tmp_path))["files_left_out"]["by_class"]["other"]
+    assert len(ends) == 21 and ends["(others)"] == 30
+
+
 def test_a_series_that_failed_without_a_record_is_explained(site):
     site.source("a", ["s1", ("s2", "NO_RECORD")])
     site.configure()

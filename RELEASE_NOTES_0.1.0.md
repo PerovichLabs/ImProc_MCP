@@ -28,7 +28,8 @@ names ImProc 1.3.0 ran with the server as it was for ImProc 1.3.0.
   records (`run.log`, and `versions.git_commit` in each `conversion.json`).
   `git` must be on the `PATH` the server is started with.
 - `requirements-improc.txt` names the same version on PyPI, for an install
-  without a clone into the same environment (with `--no-deps`). The records then hold the version but no commit (`git None`).
+  without a clone into the same environment (with `--no-deps`). The records
+  then hold the version but no commit (`git None`).
   Continuous integration tests the same code installed from a wheel that is
   built from the clone, not the file from PyPI.
 
@@ -112,7 +113,8 @@ Files and images that the catalogue leaves out (`api.py`, `records.py`)
   8-bit colour images, which ImProc does not convert (real).
 - `series_left_out`: the number of single series that a rule leaves out, by
   action.
-
+- `files_left_out`: the number of files that ImProc never converts, by class
+  and ending: formats it does not take, TIFF files and duplicates (real).
 - `unreadable_source_files`: files that ImProc could not open, with
   `improc_check_sources` as the next step (real). A file without any image
   series is no longer among them; it is in
@@ -280,8 +282,10 @@ Tests
 - Large files, files with many series, and long conversions (hours). The
   hosted runners read one Leica LIF file only.
 - `jobs` above 1.
-- `improc_convert` with the render and analyse steps: not at all. With the
-  report step, and `improc_qa`: only against the stand-in.
+- `improc_convert` with the render and analyse steps, and `improc_qa` after
+  them: no test uses them with the real ImProc. They were run once by hand on
+  Linux with one small file (exit code 0 for both). The report step is
+  tested against the stand-in only.
 - Real `.ims` and `.oif` files.
 - ImProc installed from PyPI (`requirements-improc.txt`), on Windows. On
   Linux the ten tests with the real ImProc passed with it.
@@ -289,6 +293,9 @@ Tests
 
 ## Known limits
 
+- ImProc refuses an output path of more than 250 characters, on every system
+  and also with `LongPathsEnabled` = 1: exit code 1, and `run.log` says by how
+  much `output_root` must be shortened (real, on Linux).
 - One job at a time on a work folder; a second one is refused.
 - A job that is `lost` may still be running; the lock file in the work
   folder tells.

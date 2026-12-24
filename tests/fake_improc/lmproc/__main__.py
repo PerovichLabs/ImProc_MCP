@@ -115,8 +115,14 @@ def catalog(cfg, work):
     undated = "convert" if (cfg.get("undated") or {}).get("action", "hold") == "convert" else "hold:NODATE"
     for src in cfg["sources"]:
         for folder, _, files in sorted(os.walk(src)):
-            for name in sorted(f for f in files if f.endswith(".fake")):
+            for name in sorted(files):
                 path = os.path.join(folder, name)
+                if not name.endswith(".fake"):
+                    if name.lower().endswith((".tif", ".tiff")):
+                        found.append([path, "", "derived_tif", "pre-exported/edited TIFF (by extension; not probed)", ""])
+                    elif not name.endswith((".nopixels", ".thumbnail")):
+                        found.append([path, "", "other", "", ""])
+                    continue
                 if os.path.isfile(path + ".nopixels"):
                     found.append([path, "", "header_only", "no .ets pixel folder", ""])
                     continue
