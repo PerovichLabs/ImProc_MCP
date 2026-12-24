@@ -5,7 +5,7 @@ tested and what has not.
 
 ## What it is
 
-A Model Context Protocol server (stdio) for ImProc 1.3.0. It runs ImProc
+A Model Context Protocol server (stdio) for ImProc 1.3.1. It runs ImProc
 through its documented command line, so the outputs and records are those of
 ImProc, and it passes ImProc's exit codes and failures on unchanged. A series
 is reported as converted only when ImProc's own record says it was verified.
@@ -14,13 +14,13 @@ File access is confined to the roots given at the start.
 Tools: `improc_environment`, `improc_new_config`, `improc_catalog`,
 `improc_convert`, `improc_qa`, `improc_job_status`, `improc_job_result`,
 `improc_list_jobs`, `improc_cancel_job`, `improc_verify_output`,
-`improc_verify_series`, `improc_read_records`. See the README for each.
+`improc_verify_series`, `improc_read_records`, `improc_check_sources`. See the README for each.
 
 ## ImProc version and how it is installed
 
-The server is for ImProc 1.3.0 (tag `v1.3.0`, commit
-`2d8ebdc4a05fea46ad7ebf7b9a03a46e53071dcd`; on PyPI as
-`improc-microscopy==1.3.0`).
+The server is for ImProc 1.3.1 (tag `v1.3.1`; on PyPI as
+`improc-microscopy==1.3.1`). Every test listed under "Tested" below that
+names ImProc 1.3.0 ran with the server as it was for ImProc 1.3.0.
 
 - The documented and tested install is a clone of ImProc at the tag with an
   editable install, into the environment made from ImProc's
@@ -41,9 +41,52 @@ Windows; points 3 and 4 on a Windows workstation.
 
 The tested commit of the server's code is
 `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`
-(point 4). Changes to the server's code after that commit: none. The commits
-after it change only this file and the README. A later change to the code
-is to be listed here, so that it can be tested before a release.
+(point 4), with ImProc 1.3.0. A later change to the code is listed here, so
+that it can be tested before a release.
+
+Changes to the server's code after that commit, all for ImProc 1.3.1. They were
+tested at commit
+`38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800` on two
+Windows workstations with the Python code of ImProc 1.3.1 (every step
+passed), except the two under "After 38e30f01" below:
+
+- `__init__.py`: the server is for ImProc 1.3.1 and refuses to start a run
+  with another version.
+- `records.py`, `api.py`: the status `REFUSED_INCOMPLETE_SOURCE` is read and
+  explained as an incomplete source file, not as a failed conversion. The
+  answer of a catalogue or conversion job holds `source_check` and
+  `plain_success`; `plain_success` is false when a series with status ok
+  came from a source file marked "ends in zeros", "not closed" or
+  "incomplete". `ok` and `exit_code` remain those of ImProc.
+- `improc_read_records`: `source_check` in `overview`, `summary` and
+  `series_status`; new values of `what`: `source_checks`, `failed_outputs`
+  (the `_failed` folders), `superseded` (the `_superseded` folders).
+- `improc_verify_output`: new argument `include_superseded`; the meaning of
+  exit code 1 names a file that a later run moved.
+- New tool `improc_check_sources`
+  (`python -m lmproc.tools.check_sources <paths> [--counts]`, reads only).
+- `server.py`: the tool descriptions and the instructions say the above.
+
+After 38e30f01 (tested against the tests' stand-in for ImProc only, not on a
+workstation):
+
+- `api.py`, `records.py`: while a catalogue or conversion job is running,
+  `series.verified_ok`, `not_verified` and `by_status` count only the
+  conversion records written since the job started; the records of earlier
+  runs are counted apart in `series.records_of_earlier_runs`, and
+  `series.note` says so. After the job has ended the counts are as before
+  (every record), and the note says that they include earlier runs.
+  The times are known to the whole second. A record of the second in which
+  the job started counts as one of an earlier run: a running job may count
+  a record of its own late, but never an earlier one as its own
+  (`records.written_since`; changed after b96534d6, where such a record
+  counted as the job's own).
+- `api.py`, `records.py`: when `catalog_files.csv` lists files of
+  `file_class` `unreadable`, the answer of the job and
+  `improc_read_records` `what=overview` hold `unreadable_source_files`
+  (paths and reasons) and suggest `improc_check_sources`; with exit code 1,
+  `exit_code_meaning` names them.
+- `server.py`: the tool descriptions and the instructions say this.
 
 1. The server's own tests against a stand-in for ImProc (no Java needed),
    with Python 3.11 and 3.13, and the same tests in ImProc's environment.

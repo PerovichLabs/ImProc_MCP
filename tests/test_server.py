@@ -12,7 +12,7 @@ from conftest import FAKE
 
 TOOLS = {"improc_environment", "improc_new_config", "improc_catalog", "improc_convert", "improc_verify_output",
          "improc_verify_series", "improc_qa", "improc_job_status", "improc_job_result", "improc_list_jobs",
-         "improc_cancel_job", "improc_read_records"}
+         "improc_cancel_job", "improc_read_records", "improc_check_sources"}
 
 
 def run_server(*args, env=None):

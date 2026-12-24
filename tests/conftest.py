@@ -25,8 +25,15 @@ class Site:
             os.makedirs(folder)
         self.api = Api(Roots([self.root]), self.state, sys.executable)
 
-    def source(self, name, series):
-        """Write <name>.fake; `series` is a list of names or (name, behaviour)."""
+    def source(self, name, series, check=None):
+        """Write <name>.fake; `series` is a list of names or (name, behaviour). `check` is what ImProc's check of
+        the source file finds: "incomplete", "ends in zeros", "not closed"; None = complete."""
+        mark = os.path.join(self.data, name + ".fake.check")
+        if check:
+            with open(mark, "w", encoding="utf8") as fh:
+                fh.write(check)
+        elif os.path.exists(mark):
+            os.remove(mark)
         listed = [{"name": s} if isinstance(s, str) else {"name": s[0], "behave": s[1]} for s in series]
         with open(os.path.join(self.data, name + ".fake"), "w", encoding="utf8") as fh:
             json.dump(listed, fh)

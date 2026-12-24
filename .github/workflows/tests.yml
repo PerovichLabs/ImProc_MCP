@@ -32,7 +32,7 @@ jobs:
       - run: python -m pip install -e ".[test]"
       - run: python -m pytest -v
 
-  # The server against the real ImProc 1.3.0 with Java and Bio-Formats, installed as the README says, on one
+  # The server against the real ImProc 1.3.1 with Java and Bio-Formats, installed as the README says, on one
   # small public Leica file (tests/test_real_improc.py).
   improc:
     runs-on: ${{ matrix.os }}
@@ -42,7 +42,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     env:
       PYTHONUTF8: "1"
-      IMPROC_TAG: v1.3.0
+      IMPROC_TAG: v1.3.1
+      # Used only while the tag above does not exist yet (the release commit of 1.3.1 on ImProc's staging
+      # branch). Remove this line once the tag exists.
+      IMPROC_BEFORE_TAG: 306949cfd9add8db4eb83a3f4e0d08e970894372
     steps:
       - name: Check out
         shell: bash
@@ -52,7 +55,19 @@ jobs:
         run: git clone --depth 1 --branch "$REF" "https://github.com/$REPO.git" .
       - name: Clone ImProc at the tag
         shell: bash
-        run: git clone --depth 1 --branch "$IMPROC_TAG" https://github.com/reillyperovich/ImProc.git ../ImProc
+        run: |
+          url=https://github.com/reillyperovich/ImProc.git
+          if [ -n "$(git ls-remote --tags "$url" "refs/tags/$IMPROC_TAG")" ]; then
+            git clone --depth 1 --branch "$IMPROC_TAG" "$url" ../ImProc
+          elif [ -n "${IMPROC_BEFORE_TAG:-}" ]; then
+            echo "::warning::ImProc has no tag $IMPROC_TAG yet: testing with commit $IMPROC_BEFORE_TAG instead"
+            git init -q ../ImProc
+            git -C ../ImProc fetch -q --depth 1 "$url" "$IMPROC_BEFORE_TAG"
+            git -C ../ImProc checkout -q FETCH_HEAD
+          else
+            echo "ImProc has no tag $IMPROC_TAG"; exit 1
+          fi
+          git -C ../ImProc rev-parse HEAD
       - uses: mamba-org/setup-micromamba@v3
         with:
           environment-file: ../ImProc/environment-lmproc.yml
@@ -64,6 +79,7 @@ jobs:
           python -m pip install --no-deps -e ../ImProc
           python -m pip install ".[test]"
           python -c "import sys; print('LMPROC_PYTHON=' + sys.executable)" >> "$GITHUB_ENV"
+          echo "IMPROC_MCP_REAL_COMMIT=$(git -C ../ImProc rev-parse HEAD)" >> "$GITHUB_ENV"
           python -c "import os, sys; w = os.name == 'nt'; print('IMPROC_MCP_REAL_SERVER=' + os.path.join(sys.prefix, 'Scripts' if w else 'bin', 'improc-mcp' + ('.exe' if w else '')))" >> "$GITHUB_ENV"
           python -m pip list
           test -n "$CONDA_PREFIX"
@@ -82,3 +98,19 @@ jobs:
         shell: bash
         run: |
           "$LMPROC_PYTHON" -m pytest -v --ignore tests/test_real_improc.py
+      # ImProc built as a wheel and installed in place of the clone: its records then name no commit
+      # ("lmproc <version> git None"), as after an install from PyPI.
+      - name: Install ImProc from a wheel
+        shell: bash
+        run: |
+          "$LMPROC_PYTHON" -m pip wheel --no-deps -w ../improc_wheel ../ImProc
+          "$LMPROC_PYTHON" -m pip uninstall -y improc-microscopy
+          "$LMPROC_PYTHON" -m pip install --no-deps ../improc_wheel/*.whl
+          cd ..
+          "$LMPROC_PYTHON" -c "import lmproc, os; p = os.path.dirname(lmproc.__file__); print(p); assert 'site-packages' in p, p"
+      - name: Tests with the real ImProc from the wheel
+        shell: bash
+        env:
+          IMPROC_MCP_REAL_COMMIT: none
+        run: |
+          "$LMPROC_PYTHON" -m pytest -v -rA tests/test_real_improc.py
