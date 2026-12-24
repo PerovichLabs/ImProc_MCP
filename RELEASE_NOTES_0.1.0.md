@@ -90,13 +90,14 @@ Counts of a run (`api.py`, `records.py`, `_runjob.py`)
   of the tables before and after the run for this.
 - A job whose `work_dir` was used by a later run says so (`later_run`), and
   the `plain_success` of a job with exit code 0 is then `null`: not known any
-  more. Its exit code and its lines of `run.log` stay its own; when the log
-  was removed or replaced since, `run_log_note` says so. A later job that ran
-  nothing, for example for want of Java, does not count as a run.
-- For an incomplete source file the last look counts: the table of the last
-  run, or a newer conversion record of a run that was stopped. A file that an
-  earlier run refused is not given as the reason for the exit code of a run
-  that did not select it.
+  more. Its exit code and its lines of `run.log` stay its own; when no line
+  of the log is known to be of the job, because the file was removed or
+  replaced since, `run_log_note` says so. A later job that ran nothing, for
+  example for want of Java, does not count as a run.
+- An incomplete source file is named from the table of the last run and from
+  the conversion records, a newer record before the table. It is given as the
+  reason for exit code 1 only when a record or a line of this job says that it
+  refused the file.
 - A series without a record after a run can have failed with an error for
   which ImProc writes none (a full disk). The answer says so, and
   `improc_read_records` with `what=run_log` and `name=ERROR` gives the lines.
@@ -128,11 +129,11 @@ Files and images that the catalogue leaves out (`api.py`, `records.py`)
   `source_files_without_image_series`.
 - `source_files_without_pixel_data`: files whose pixel files are missing.
   ImProc's exit code does not count them. `plain_success` is false, also when
-  a converted file of the same name lies elsewhere in the sources
+  a file of the same name elsewhere in the sources is marked for conversion
   (`converted_copy`): that can be another image.
 - `folders_not_read`: source folders that are not there or not readable.
 
-Checks that did not run (`api.py`)
+Checks that did not run or did not end (`api.py`)
 
 - When the Python that is to run ImProc has no ImProc, or does not work, a
   tool that would run it refuses and says so. Before, `improc_verify_output`
@@ -144,7 +145,7 @@ Checks that did not run (`api.py`)
   answer says that this is not a result. `improc_verify_series` is the
   exception: ImProc can end it in this way when the OME-TIFF is damaged or cut
   short, and the answer says "not verified" (real).
-- `improc_verify_output` names OME-TIFFs that no manifest lists
+- `improc_verify_output` names OME-TIFFs that no manifest in the folder lists
   (`ome_tiffs_not_checked`), for example of a run that was stopped before it
   wrote its manifest, and says when a run was at work on the folder during the
   check.

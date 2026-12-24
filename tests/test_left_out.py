@@ -68,6 +68,11 @@ def test_a_folder_with_nothing_but_undated_images_says_what_was_left_out(site):
     site.configure()
     run = site.api.convert(site.config, wait_seconds=WAIT)
     assert run["exit_code"] == 1 and "nothing else to convert: 1 series without" in run["exit_code_meaning"]
+    # the catalogue alone found an image, so it ends with 0; without any it ends with 1
+    assert site.api.catalog(site.config, wait_seconds=WAIT)["exit_code"] == 0
+    os.remove(os.path.join(site.data, "a.fake"))
+    empty = site.api.catalog(site.config, wait_seconds=WAIT)
+    assert empty["exit_code"] == 1 and "finds no image series" in empty["exit_code_meaning"]
 
 
 def test_series_left_out_by_a_rule_are_counted(site):

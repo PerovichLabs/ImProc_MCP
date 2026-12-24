@@ -125,6 +125,27 @@ def test_series_that_a_later_run_is_converting_are_no_failures(site):
     assert "waiting_output_moved_aside" not in site.api.job_status(first["job_id"])["series"]
 
 
+def test_what_a_stopped_run_moved_aside_is_not_waiting_for_a_run_of_other_files(site):
+    site.source("a", [("s1", "CHANGED"), ("s2", "CHANGED")])
+    site.source("b", ["s1"])
+    site.configure(fake_gate=site.gates("catalog", "series_0", "series_1"))
+    assert site.api.convert(site.config, match="a.fake", wait_seconds=WAIT)["ok"]
+    next_second()
+    site.gates(close=["catalog", "series_0"])
+    stopped = site.api.convert(site.config, match="a.fake", wait_seconds=0)
+    next_second()
+    site.gates("catalog")
+    seen(site, stopped, lambda d: d["series"].get("waiting_output_moved_aside") == 2)
+    assert site.api.cancel_job(stopped["job_id"])["series"]["failed_records_total"] == 2
+    next_second()
+    other = site.api.convert(site.config, match="b.fake", wait_seconds=0)
+    during = site.api.job_status(stopped["job_id"])
+    assert site.api.job_status(other["job_id"])["state"] == "running"
+    assert during["series"]["failed_records_total"] == 2 and "waiting_output_moved_aside" not in during["series"]
+    site.gates("series_0")
+    assert site.api.job_result(other["job_id"], wait_seconds=WAIT)["ok"]
+
+
 def test_a_part_of_a_file_that_was_copied_again_is_a_plain_success(site):
     site.source("a", ["s1", "s2", "s3"], check="incomplete")
     site.configure()
@@ -155,6 +176,36 @@ def test_a_file_that_an_earlier_run_refused_is_not_the_reason_of_this_ones_exit_
     again = site.api.convert(site.config, match="a.fake", wait_seconds=WAIT)
     assert again["exit_code"] == 1 and "SOURCE INCOMPLETE" in again["exit_code_meaning"]
     assert again["source_check"]["incomplete"]["series_refused_earlier_output_kept"] == 1
+    os.remove(os.path.join(site.work, "run.log"))                           # the console of the job says it too
+    late = site.api.job_status(again["job_id"])
+    assert late["exit_code_meaning"] == again["exit_code_meaning"] and "note" not in late["source_check"]
+
+
+def test_an_incomplete_file_that_is_converted_all_the_same_is_of_this_job(site):
+    site.source("a", ["s1"], check="incomplete")
+    site.configure(convert={"on_incomplete_source": "convert"})
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 0 and run["plain_success"] is False and "NOT A PLAIN SUCCESS" in run["exit_code_meaning"]
+    assert run["source_check"]["incomplete"]["source_files_total"] == 1 and "note" not in run["source_check"]
+    # an exit code 1 for another reason is not laid to it
+    site.source("b", [("s1", "FAILED_VERIFICATION")])
+    again = site.api.convert(site.config, force=True, wait_seconds=WAIT)
+    assert again["exit_code"] == 1 and "SOURCE INCOMPLETE" not in again["exit_code_meaning"]
+    assert "note" not in again["source_check"]
+
+
+def test_a_file_that_is_complete_now_and_failed_for_another_reason(site):
+    """ImProc then leaves the record of the earlier refusal: the answer gives what the table says as well."""
+    site.source("a", ["s1"], check="incomplete")
+    site.configure()
+    assert "source_checks_csv" not in site.api.convert(site.config, wait_seconds=WAIT)["source_check"]["incomplete"][
+        "source_files"][0]
+    next_second()
+    site.source("a", [("s1", "NO_RECORD")])                                 # copied again; now the disk is full
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 1 and "SOURCE INCOMPLETE" not in run["exit_code_meaning"]
+    found = run["source_check"]
+    assert found["incomplete"]["source_files"][0]["source_checks_csv"] == "complete" and "earlier run" in found["note"]
 
 
 def test_a_run_whose_tables_are_gone_is_not_called_a_plain_success(site):
@@ -203,7 +254,10 @@ def test_the_log_of_a_job_that_did_not_report_its_end_stops_at_the_next_run(site
     os.remove(os.path.join(site.state, first["job_id"], "exit.json"))
     monkeypatch.setattr(jobs_module, "HEARTBEAT_MAX_AGE", -10.0)
     lost = site.api.job_status(first["job_id"], tail_lines=40)
-    assert lost["state"] == "lost" and lost["run_log_tail"] == first["run_log_tail"]
+    assert lost["state"] == "lost" and lost["run_log_tail"] == first["run_log_tail"] and "run_log_note" not in lost
+    os.remove(os.path.join(site.work, "run.log"))
+    lost = site.api.job_status(first["job_id"], tail_lines=40)
+    assert lost["run_log_tail"] == [] and "removed or replaced since" in lost["run_log_note"]
 
 
 def test_a_log_that_was_replaced_gives_no_lines_of_another_run(site):
@@ -360,6 +414,7 @@ def test_the_check_of_a_folder_while_a_run_writes_to_it_says_so(site):
     next_second()
     site.gates(close=["series_1"])
     run = site.api.convert(site.config, force=True, wait_seconds=0)
+    next_second()
     for target in (site.out, os.path.join(site.out, "a")):                 # the whole, and one session
         during = site.api.verify_output(target, wait_seconds=WAIT)
         assert f"Job {run['job_id']} was at work" in during["exit_code_meaning"]
@@ -369,6 +424,10 @@ def test_the_check_of_a_folder_while_a_run_writes_to_it_says_so(site):
     after = site.api.verify_output(site.out, wait_seconds=WAIT)
     assert after["ok"] and "was at work" not in after["exit_code_meaning"] and "ome_tiffs_not_checked" not in after
     assert "was at work" not in site.api.job_status(before["job_id"])["exit_code_meaning"]
+    # a run that began in the second in which the check ended came after it
+    said = {"exit_code_meaning": ""}
+    site.api._what_was_not_checked({**before, "ended_utc": run["started_utc"]}, said)
+    assert "was at work" not in said["exit_code_meaning"]
 
 
 def test_a_stopped_check_says_nothing_about_series(site):

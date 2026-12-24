@@ -172,7 +172,9 @@ def catalog(cfg, work):
     if unreadable:
         log(work, f"catalog: FAILED: {unreadable} vendor file(s) could not be opened (catalog_files.csv, "
                   "file_class unreadable)")
-    return unreadable + len(denied)
+    if not rows:
+        log(work, "catalog FAILED: no image series was found in the sources, so there is nothing to convert.")
+    return unreadable + len(denied) + (not rows)
 
 
 def write_source_checks(work, rows, checks):
@@ -232,6 +234,8 @@ def convert(cfg, work, args):
         if check["outcome"] == "incomplete" and refuse:
             log(work, f"ERROR {path}: the source file is incomplete: {check['reason']}. {n} series not "
                       "converted. Copy the file again from where it was first saved")
+        elif check["outcome"] == "incomplete":
+            log(work, f"WARNING {path}: the source file is incomplete: {check['reason']}. It is converted all the same")
         elif check["warning"]:
             log(work, f"WARNING {path}: {check['warning']}. Compare the file with the one that the microscope "
                       "saved")

@@ -48,7 +48,8 @@ files_left_out the images in formats that ImProc does not take.
 - NO_RECORD after exit code 1 can be an error that is only in run.log: improc_read_records what=run_log, name=ERROR.
 - While a conversion runs, "series" counts the records written since its start; records_of_earlier_runs are not its \
 results and waiting_output_moved_aside no failures. With "later_run" the counts are of now, not of that job.
-- "This is not a result" = the check did not run: say so, and nothing about the files.
+- "This is not a result" = the check did not run or stopped before its end: say so, and nothing about files that no \
+console line names.
 """
 
 
@@ -130,7 +131,7 @@ def build(api: Api) -> MCPServer:
         that was removed counts as missing. A file that only a manifest of an earlier run (in folders _superseded)
         lists is checked against that one. include_superseded checks every earlier manifest in full: files that a
         later run replaced are then reported as changed or missing, with exit code 1. ome_tiffs_not_checked in the answer
-        = OME-TIFFs that no manifest lists: not checked. Needs no Java. Returns a job."""
+        = OME-TIFFs that no manifest in the folder lists: not checked. Needs no Java. Returns a job."""
         return await call(api.verify_output, target, include_superseded, wait_seconds)
 
     @mcp.tool(**hints("Check source files for being complete", read_only=True))

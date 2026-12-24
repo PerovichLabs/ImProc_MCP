@@ -53,8 +53,9 @@ UNREADABLE_TEXT = ("vendor files that ImProc's catalogue could not open (catalog
 NO_SERIES = "no image series in the container"     # how the reason of such a file begins (file_class unreadable)
 NO_SERIES_TEXT = ("vendor files that ImProc opened and that hold no image series, for example an empty LAS X project. "
                   "There is nothing to convert in them; the exit code does not count them")
-SAME_NAME = ("converted_copy = a file with the same name elsewhere in the sources that is converted: a copy of this one, or "
-             "another image that happens to have its name (ImProc compares nothing else here)")
+SAME_NAME = ("converted_copy = a file with the same name elsewhere in the sources that the catalogue marks for conversion (which "
+             "can still fail): a copy of this one, or another image that happens to have its name (ImProc compares nothing "
+             "else here)")
 NO_PIXELS_TEXT = ("vendor files whose pixel files are missing or empty (catalog_files.csv, file_class header_only), for "
                   "example a .vsi without the .ets files of its folder _<name>_. Nothing of them is converted, and "
                   "ImProc's exit code does NOT count them. " + SAME_NAME)
@@ -83,12 +84,15 @@ FILES_OUT_TEXT = ("how many files the catalogue lists and never converts, by cla
 DENIED_TEXT = ("source folders that ImProc could not read or that are not there (access_denied.csv), for example on a "
                "network drive that is not connected. Nothing below them was catalogued or converted; the catalogue "
                "step ends with exit code 1 for them")
-INCOMPLETE_TEXT = ("source files that were incomplete (cut short) when ImProc last looked at them. ImProc refuses such a "
+INCOMPLETE_TEXT = ("source files that the table source_checks.csv or a conversion record names as incomplete (cut short). "
+                   "ImProc refuses such a "
                    "file as a whole, unless the configuration says convert.on_incomplete_source: convert; this is "
                    "not a crash of the conversion. Copy the files again from where the "
                    "microscope saved them, unless that has been done since, then convert again. "
-                   "series_refused_earlier_output_kept, where given, = series of these files that keep the verified "
-                   "output of an earlier conversion: it was not made from the file as it is now")
+                   "series_refused_earlier_output_kept, where given, = series of these files that have a verified "
+                   "output all the same: it was made from the file in another state, for example before it was cut short. "
+                   "source_checks_csv, where given = what the table says of a file that a record names as incomplete: one "
+                   "of the two is older")
 
 # keys of conversion.json with one entry per plane; left out of the short form of a record
 PER_PLANE_KEYS = ("plane_sha256", "plane_zct")
@@ -510,8 +514,9 @@ def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = 
     `entries` is a part of them; ImProc keeps the rows of files that are no longer in the sources, and those are not
     reported."""
     known = {e["source"] for e in (entries if catalogued is None else catalogued)}
-    files = [r for r in (table_rows(os.path.join(work_dir, "source_checks.csv")) if table else ())
-             if r.get("outcome") in LOOK_AT and r.get("path") in known]
+    rows = {r.get("path"): r for r in (table_rows(os.path.join(work_dir, "source_checks.csv")) if table else ())
+            if r.get("path") in known}
+    files = [r for r in rows.values() if r.get("outcome") in LOOK_AT]
     out = {}
     refused = [e for e in entries if e["status"] == SOURCE_REFUSED]
     written = modified(os.path.join(work_dir, "source_checks.csv"))
@@ -525,6 +530,9 @@ def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = 
             before = last.get(e["source"], (-1.0, {}))[0]
             if when > before or when == before and outcome == INCOMPLETE:           # the times are whole seconds
                 last[e["source"]] = when, {"path": e["source"], "outcome": outcome, "reason": e.get("reason", "")}
+                told = rows.get(e["source"], {}).get("outcome")
+                if told and told != outcome:
+                    last[e["source"]][1]["source_checks_csv"] = told
     cut = [r for _, r in last.values() if r["outcome"] == INCOMPLETE]
     refused = [e for e in refused if last[e["source"]][1]["outcome"] == INCOMPLETE]
     if refused or cut:
