@@ -5,6 +5,7 @@ stopped early.
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -105,6 +106,131 @@ def test_a_failed_new_conversion_is_not_waiting(site):
     assert site.api.job_result(again["job_id"], wait_seconds=WAIT)["exit_code"] == 1
 
 
+def test_series_that_a_later_run_is_converting_are_no_failures(site):
+    site.source("a", [("s1", "CHANGED"), ("s2", "CHANGED")])
+    site.configure(fake_gate=site.gates("catalog", "series_0", "series_1"))
+    first = site.api.convert(site.config, wait_seconds=WAIT)
+    assert first["ok"] and first["series"]["failed_records_total"] == 0
+    next_second()
+    site.gates(close=["catalog", "series_0"])
+    again = site.api.convert(site.config, wait_seconds=0)
+    next_second()                                          # a record of the second of the start counts as older
+    site.gates("catalog")
+    seen(site, again, lambda d: d["series"].get("waiting_output_moved_aside") == 2)
+    old = site.api.job_status(first["job_id"])
+    assert old["series"]["failed_records_total"] == 0 and old["series"]["waiting_output_moved_aside"] == 2
+    assert old["plain_success"] is None and not any("waits" in e for e in old["series"]["failed_records"])
+    site.gates("series_0")
+    assert site.api.job_result(again["job_id"], wait_seconds=WAIT)["ok"]
+    assert "waiting_output_moved_aside" not in site.api.job_status(first["job_id"])["series"]
+
+
+def test_a_part_of_a_file_that_was_copied_again_is_a_plain_success(site):
+    site.source("a", ["s1", "s2", "s3"], check="incomplete")
+    site.configure()
+    assert site.api.convert(site.config, wait_seconds=WAIT)["source_check"]["incomplete"]["series_refused"] == 3
+    next_second()
+    site.source("a", ["s1", "s2", "s3"])                                    # copied again, complete now
+    part = site.api.convert(site.config, limit=1, wait_seconds=WAIT)
+    assert part["exit_code"] == 0 and part["plain_success"] is True and "source_check" not in part
+    assert part["series"]["by_status"] == {"ok": 1, "REFUSED_INCOMPLETE_SOURCE": 2}           # those are to be converted yet
+    assert "source_check" not in site.api.read_records(site.config)
+
+
+def test_a_file_that_an_earlier_run_refused_is_not_the_reason_of_this_ones_exit_code(site):
+    site.source("a", ["s1"], check="incomplete")
+    site.source("b", [("s1", "FAILED_VERIFICATION")])
+    site.configure()
+    first = site.api.convert(site.config, match="a.fake", wait_seconds=WAIT)
+    assert "SOURCE INCOMPLETE" in first["exit_code_meaning"] and "note" not in first["source_check"]
+    next_second()
+    other = site.api.convert(site.config, match="b.fake", wait_seconds=WAIT)
+    assert other["exit_code"] == 1 and "SOURCE INCOMPLETE" not in other["exit_code_meaning"]
+    assert "earlier run" in other["source_check"]["note"] and other["plain_success"] is False
+    # its own refusal is told by the log alone when the series keep a verified output of before
+    site.source("a", ["s1"])
+    assert site.api.convert(site.config, match="a.fake", wait_seconds=WAIT)["ok"]
+    next_second()
+    site.source("a", ["s1"], check="incomplete")
+    again = site.api.convert(site.config, match="a.fake", wait_seconds=WAIT)
+    assert again["exit_code"] == 1 and "SOURCE INCOMPLETE" in again["exit_code_meaning"]
+    assert again["source_check"]["incomplete"]["series_refused_earlier_output_kept"] == 1
+
+
+def test_a_run_whose_tables_are_gone_is_not_called_a_plain_success(site):
+    site.source("a", ["s1"], check="ends in zeros")
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["ok"] and run["plain_success"] is False
+    os.remove(os.path.join(site.work, "catalog_series.csv"))
+    late = site.api.job_status(run["job_id"])
+    assert late["ok"] is True and late["plain_success"] is None and "unknown" in late["series"]
+
+
+def test_a_refused_file_is_named_after_a_run_that_was_stopped(site):
+    site.source("a", ["s1"], check="incomplete")
+    site.source("b", ["t1", "t2"])
+    site.configure(fake_gate=site.gates("series_0"))
+    run = site.api.convert(site.config, wait_seconds=0)                      # waits before b_t2: no table is written
+    next_second()
+    site.gates("catalog")
+    seen(site, run, lambda d: d["series"].get("by_status") == {"REFUSED_INCOMPLETE_SOURCE": 1, "ok": 1})
+    end = site.api.cancel_job(run["job_id"])
+    assert end["state"] == "cancelled" and not os.path.exists(os.path.join(site.work, "source_checks.csv"))
+    found = end["source_check"]["incomplete"]
+    assert found["series_refused"] == found["source_files_total"] == 1
+    assert found["source_files"][0]["path"].endswith("a.fake") and "incomplete" in found["source_files"][0]["reason"]
+
+
+def test_an_incomplete_file_stays_named_beside_an_older_output(site):
+    """The verified output of an earlier state of a file does not say that the file is complete now."""
+    site.source("a", ["s1"])
+    site.configure()
+    assert site.api.convert(site.config, wait_seconds=WAIT)["ok"]
+    site.source("a", ["s1", "s2"], check="incomplete")                      # in the same second or later
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 1 and run["source_check"]["incomplete"]["source_files_total"] == 1
+    os.remove(os.path.join(site.work, "source_checks.csv"))                 # from the records alone
+    found = site.api.read_records(site.config)["source_check"]["incomplete"]
+    assert found["source_files_total"] == found["series_refused"] == 1
+
+
+def test_the_log_of_a_job_that_did_not_report_its_end_stops_at_the_next_run(site, monkeypatch):
+    site.source("a", [("s1", "FAILED_VERIFICATION")])
+    site.configure()
+    first = site.api.convert(site.config, wait_seconds=WAIT)
+    assert site.api.catalog(site.config, wait_seconds=WAIT)["ok"]
+    os.remove(os.path.join(site.state, first["job_id"], "exit.json"))
+    monkeypatch.setattr(jobs_module, "HEARTBEAT_MAX_AGE", -10.0)
+    lost = site.api.job_status(first["job_id"], tail_lines=40)
+    assert lost["state"] == "lost" and lost["run_log_tail"] == first["run_log_tail"]
+
+
+def test_a_log_that_was_replaced_gives_no_lines_of_another_run(site):
+    site.source("a", [("s1", "FAILED_VERIFICATION")])
+    site.configure()
+    first = site.api.convert(site.config, wait_seconds=WAIT)
+    assert first["run_log_tail"] and "run_log_mark" not in first and "run_log_note" not in first
+    shutil.rmtree(site.work)                                                # and a new start in the same place
+    site.source("a", ["s1", "s2", "s3", "s4"])
+    assert site.api.convert(site.config, wait_seconds=WAIT)["run_log_tail"]
+    old = site.api.job_status(first["job_id"])
+    assert old["run_log_tail"] == [] and "replaced since" in old["run_log_note"] and old["console_tail"]
+
+
+def test_the_end_of_the_log_is_not_known_while_the_drive_is_away(tmp_path):
+    work = tmp_path / "work"
+    log = work / "run.log"
+    assert _runjob.log_end(str(log), str(work)) == {}                       # no folder: nothing can be said
+    work.mkdir()
+    assert _runjob.log_end(str(log), str(work)) == {"run_log_end": 0}        # the run wrote no log
+    log.write_bytes(b"line\r\n" * 100)
+    end = _runjob.log_end(str(log), str(work))
+    with open(log, "ab") as fh:
+        fh.write(b"of a later run\n")
+    assert end["run_log_end"] == 600 and _runjob.log_mark(str(log), 600) == end["run_log_mark"]
+
+
 # ---------------------------------------------------------------- the jobs themselves
 def test_ids_sort_in_the_order_of_the_starts(tmp_path, monkeypatch):
     monkeypatch.setitem(jobs_module._START, jobs_module.START_METHODS[0], lambda runner, folder: None)
@@ -186,6 +312,63 @@ def test_a_damaged_ome_tiff_is_not_verified(site):
     # but when Python or Java did not start, or a part is missing, no file was read
     for code in ("import sys; sys.exit('Error occurred during initialization of VM')", "import no_such_module_of_improc"):
         assert "not a result" in check(site, "verify_series", code)["exit_code_meaning"]
+
+
+def test_exit_code_1_without_the_line_of_the_result_is_no_result(site):
+    """As when the process is stopped from outside on Windows, or Java has no memory left: no traceback."""
+    for kind in ("verify_output", "check_sources", "qa"):
+        run = check(site, kind, "print('manifest x: 3 files'); raise SystemExit(1)")
+        assert run["exit_code"] == 1 and "not a result" in run["exit_code_meaning"], kind
+    run = check(site, "verify_series", "raise SystemExit(1)")
+    assert run["exit_code_meaning"].startswith("not verified: the check stopped before its end")
+    for kind, line in (("verify_output", "verify: 1 manifest(s), 3 files"), ("qa", "qa_full_run: NOT VERIFIED: x"),
+                       ("check_sources", "check_sources: 2 files, 1 incomplete"), ("verify_series", "NOT VERIFIED: x")):
+        run = check(site, kind, f"print({line!r}); raise SystemExit(1)")
+        assert run["exit_code_meaning"].startswith(api_module.CODES[kind][1]), kind
+
+
+def test_an_ome_tiff_that_no_manifest_lists_is_named(site):
+    site.source("a", ["s1", ("s2", "ORPHAN"), ("s3", "FAILED_VERIFICATION")])
+    site.configure()
+    site.api.convert(site.config, wait_seconds=WAIT)
+    done = site.api.verify_output(site.out, wait_seconds=WAIT)
+    assert done["exit_code"] == 0 and "NOT CHECKED: 1 OME-TIFF" in done["exit_code_meaning"]
+    assert [os.path.basename(f) for f in done["ome_tiffs_not_checked"]["files"]] == ["a_s2.ome.tif"]
+
+
+def test_a_file_that_only_a_replaced_manifest_lists_is_not_called_unlisted(tmp_path, site):
+    """As ImProc writes them: a list of entries, relative to the output folder, also in _superseded."""
+    top = os.path.join(site.root, "delivery")
+    os.makedirs(os.path.join(top, "tif"))
+    os.makedirs(os.path.join(top, "_superseded", "20250101T000000Z"))
+    for name in ("old.ome.tif", "older.ome.tif", "new.ome.tif", "none.ome.tif"):
+        open(os.path.join(top, "tif", name), "w").close()
+    for place, name in (("improc_manifest.json", "new"), ("_superseded/x__improc_manifest.json", "old"),
+                        ("_superseded/20250101T000000Z/improc_manifest.json", "older")):
+        with open(os.path.join(top, *place.split("/")), "w", encoding="utf8") as fh:
+            json.dump({"files": [{"path": f"tif/{name}.ome.tif", "sha256": "0"}]}, fh)
+    assert [os.path.basename(f) for f in records.in_no_manifest(top, site.api.roots)] == ["none.ome.tif"]
+
+
+def test_the_check_of_a_folder_while_a_run_writes_to_it_says_so(site):
+    site.source("a", ["s1", "s2"])
+    site.configure(fake_gate=site.gates("catalog", "series_0", "series_1"))
+    assert site.api.convert(site.config, wait_seconds=WAIT)["ok"]
+    next_second()
+    before = site.api.verify_output(site.out, wait_seconds=WAIT)
+    assert before["ok"] and "was at work" not in before["exit_code_meaning"]
+    next_second()
+    site.gates(close=["series_1"])
+    run = site.api.convert(site.config, force=True, wait_seconds=0)
+    for target in (site.out, os.path.join(site.out, "a")):                 # the whole, and one session
+        during = site.api.verify_output(target, wait_seconds=WAIT)
+        assert f"Job {run['job_id']} was at work" in during["exit_code_meaning"]
+    site.gates("series_1")
+    assert site.api.job_result(run["job_id"], wait_seconds=WAIT)["ok"]
+    next_second()
+    after = site.api.verify_output(site.out, wait_seconds=WAIT)
+    assert after["ok"] and "was at work" not in after["exit_code_meaning"] and "ome_tiffs_not_checked" not in after
+    assert "was at work" not in site.api.job_status(before["job_id"])["exit_code_meaning"]
 
 
 def test_a_stopped_check_says_nothing_about_series(site):

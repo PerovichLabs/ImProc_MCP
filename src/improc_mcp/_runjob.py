@@ -19,6 +19,7 @@ server uses it to check where the process landed before it lets it run.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import signal
@@ -110,6 +111,25 @@ def table_stamps(work_dir: str) -> dict:
         except OSError:
             out[name] = None
     return out
+
+
+def log_mark(path: str, end: int) -> str:
+    """A mark of the text just before byte `end` of a log, to see later whether it is still the same log."""
+    with open(path, "rb") as fh:
+        fh.seek(max(0, end - 200))
+        return hashlib.sha256(fh.read(end - max(0, end - 200))).hexdigest()[:16]
+
+
+def log_end(path: str, work_dir: str) -> dict:
+    """Where the part of a job in run.log ends (a later run writes on from there), and the mark of the log there;
+    0 = the job wrote no log; {} when nothing can be said, for example because a network drive is away."""
+    try:
+        size = os.path.getsize(path)
+        return {"run_log_end": size, "run_log_mark": log_mark(path, size)}
+    except FileNotFoundError:
+        return {"run_log_end": 0} if os.path.isdir(work_dir) else {}
+    except OSError:
+        return {}
 
 
 def utc_now() -> str:
@@ -210,11 +230,10 @@ def main(argv=None) -> int:
             record["error"] = (f"{record['error']}; the command (process {proc.pid}) was still running, its exit "
                                "code is not known")
         record["ended_utc"] = utc_now()
-        if job.get("work_dir"):
-            record["tables_after"] = table_stamps(job["work_dir"])       # while the lock still keeps others out
-        if job.get("run_log"):                     # a later run writes on from here; 0: this one wrote no log
-            log = job["run_log"]
-            record["run_log_end"] = os.path.getsize(log) if os.path.isfile(log) else 0
+        if job.get("work_dir") and os.path.isdir(job["work_dir"]):       # while the lock still keeps others out
+            record["tables_after"] = table_stamps(job["work_dir"])
+        if job.get("run_log"):
+            record.update(log_end(job["run_log"], job["work_dir"]))
         write_exit(folder, record)
         if lock is not None:
             release_lock(lock, lock_file)

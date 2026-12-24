@@ -114,8 +114,8 @@ def build(api: Api) -> MCPServer:
         short) is refused as a whole, status REFUSED_INCOMPLETE_SOURCE, exit code 1: the file must be copied
         again; that is not a crash. A file marked "ends in zeros" or "not closed" is converted with status ok
         and exit code 0, and its last planes can be wrong: the answer then holds plain_success false and
-        source_check.to_look_at. Images without an acquisition date are not converted, with exit code 0, unless the
-        configuration says undated.action: convert: the answer names them (series_without_a_date)."""
+        source_check.to_look_at. Images without an acquisition date are not converted, and the exit code does not count
+        them, unless the configuration says undated.action: convert (see series_without_a_date in the answer)."""
         return await call(api.convert, config_file, steps, jobs, match, match_base, limit, force, wait_seconds)
 
     @mcp.tool(**hints("Check an output folder against its manifests", read_only=True))
@@ -129,7 +129,8 @@ def build(api: Api) -> MCPServer:
         (tif/_failed/) are listed and hashed like all others: exit code 0 does not mean that they are good, and one
         that was removed counts as missing. A file that only a manifest of an earlier run (in folders _superseded)
         lists is checked against that one. include_superseded checks every earlier manifest in full: files that a
-        later run replaced are then reported as changed or missing, with exit code 1. Needs no Java. Returns a job."""
+        later run replaced are then reported as changed or missing, with exit code 1. ome_tiffs_not_checked in the answer
+        = OME-TIFFs that no manifest lists: not checked. Needs no Java. Returns a job."""
         return await call(api.verify_output, target, include_superseded, wait_seconds)
 
     @mcp.tool(**hints("Check source files for being complete", read_only=True))
@@ -153,8 +154,8 @@ def build(api: Api) -> MCPServer:
         its own, not the output folder of a conversion: an earlier record there, and an improc_manifest.json, is
         moved to _superseded.
         Exit code 0: verified; 1: not verified (the pixels or only metadata such as channel names: the console lines
-        that begin with FAIL say which; or the OME-TIFF could not be read to its end); 2: nothing was checked. Needs
-        Java and Bio-Formats."""
+        that begin with FAIL say which; or the OME-TIFF could not be read to its end); 2: nothing was verified, for
+        example because a file cannot be read. Needs Java and Bio-Formats."""
         return await call(api.verify_series, source, series, ome_tiff, out, jvm_heap, wait_seconds)
 
     @mcp.tool(**hints("Check that a full run is complete", read_only=False, destructive=True))

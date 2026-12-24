@@ -53,30 +53,33 @@ UNREADABLE_TEXT = ("vendor files that ImProc's catalogue could not open (catalog
 NO_SERIES = "no image series in the container"     # how the reason of such a file begins (file_class unreadable)
 NO_SERIES_TEXT = ("vendor files that ImProc opened and that hold no image series, for example an empty LAS X project. "
                   "There is nothing to convert in them; the exit code does not count them")
+SAME_NAME = ("converted_copy = a file with the same name elsewhere in the sources that is converted: a copy of this one, or "
+             "another image that happens to have its name (ImProc compares nothing else here)")
 NO_PIXELS_TEXT = ("vendor files whose pixel files are missing or empty (catalog_files.csv, file_class header_only), for "
                   "example a .vsi without the .ets files of its folder _<name>_. Nothing of them is converted, and "
-                  "ImProc's exit code does NOT say so. converted_copy = a file of the same name elsewhere in the "
-                  "sources that is converted")
-THUMBNAIL = "; only cellSens thumbnail readable"          # reason of a complete file that is not a .vsi (header_only)
+                  "ImProc's exit code does NOT count them. " + SAME_NAME)
+THUMBNAIL = "; only cellSens thumbnail readable"          # the reason when no pixel files are missing (header_only)
 THUMBNAIL_TEXT = ("vendor files in which ImProc found nothing but 8-bit colour images of at most 1024 x 1024 pixels in one "
                   "plane, which it takes for thumbnails (catalog_files.csv, file_class header_only). The file can be "
-                  "complete and the image real. It is NOT converted, and the exit code does not say so")
+                  "complete and the image real; for a .vsi it can also mean that its .ets files hold no image that can be "
+                  "read. It is NOT converted, and the exit code does not count it. " + SAME_NAME)
 NO_DATE = "hold:NODATE"            # action of a series without an acquisition date (undated.action: hold, the default)
 NO_DATE_TEXT = ("series that ImProc holds back because the file gives no acquisition date (catalog_series.csv, action "
-                "hold:NODATE). They are NOT converted, they are in no count of series, and the exit code does not say so. "
+                "hold:NODATE). They are NOT converted, and neither the counts of series nor the exit code count them. "
                 "To convert them set undated.action: convert in the configuration and run again: they then go to a "
                 "folder whose name begins with NODATE")
 SKIPPED_TEXT = ("how many series the catalogue leaves out by a rule (catalog_series.csv, column action); they are not "
                 "converted and are in no count of series. skip:thumbnail = a small 8-bit colour image beside other images "
                 "(it can be a real one), skip:lasx_derived = a product of an analysis in LAS X, skip:duplicate-series = "
-                "the same pixels are converted from another file, skip:class-not-in-include_classes = left out by "
-                "include_classes in the configuration")
+                "a series with the same pixels in another file stands for it (which can itself be held back or fail), "
+                "skip:class-not-in-include_classes = left out by include_classes in the configuration")
 BY_RULE = ("other", "derived_tif", "duplicate")       # the classes of catalog_files.csv that ImProc never converts
 FILES_OUT_TEXT = ("how many files the catalogue lists and never converts, by class and by the ending of the name "
-                  "(catalog_files.csv, column file_class); the exit code does not say so. other = no file type that ImProc "
+                  "(catalog_files.csv, column file_class); the exit code does not count them. other = no file type that ImProc "
                   "takes: it takes .vsi, .lif, .oif, .oib, .oir, .czi, .nd2, .lsm and .ims, so an image in another "
                   "microscope format is here, beside texts and pictures. derived_tif = every .tif and .tiff, taken for an "
-                  "export and not opened. duplicate = the same images are converted from another file")
+                  "export and not opened. duplicate = another file in the sources holds the same images and stands for this one "
+                  "(it can itself be held back or fail)")
 DENIED_TEXT = ("source folders that ImProc could not read or that are not there (access_denied.csv), for example on a "
                "network drive that is not connected. Nothing below them was catalogued or converted; the catalogue "
                "step ends with exit code 1 for them")
@@ -223,9 +226,10 @@ def settled_text(path: str, wait: float = 1.5) -> str:
         after = os.stat(path)
         settled = ((before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size)
                    and len(data) == after.st_size and data.endswith(b"\n") and abs(time.time() - after.st_mtime) > 0.3)
-        if not settled and time.monotonic() > end and (after.st_mtime_ns, after.st_size) != first:
+        late = time.monotonic() > end
+        if not settled and late and (after.st_mtime_ns, after.st_size) != first:
             raise RecordError(f"{path} is being written at this moment: ask again in a few seconds")
-        if settled or time.monotonic() > end:
+        if settled or late:
             return data.decode("utf8", errors="replace")
         time.sleep(0.1)
 
@@ -385,8 +389,7 @@ def not_taken_in(work_dir: str, tables=("catalog_files.csv", "catalog_series.csv
         if row.get("file_class") == "unreadable":
             (empty if reason.startswith(NO_SERIES) else unread).append(entry)
         elif row.get("file_class") == "header_only":
-            whole = reason == THUMBNAIL and not str(row.get("path")).lower().endswith(".vsi")
-            (small if whole else no_pixels).append({**entry, "converted_copy": row.get("converted_copy") or None})
+            (small if reason == THUMBNAIL else no_pixels).append({**entry, "converted_copy": row.get("converted_copy") or None})
         elif row.get("file_class") in BY_RULE:
             ends = by_rule.setdefault(row["file_class"], {})
             end = os.path.splitext(row.get("path") or "")[1].lower() or "(none)"
@@ -475,14 +478,35 @@ def count_status(entries: list) -> dict:
     return out
 
 
+def looked_at(entry: dict) -> float:
+    """When ImProc looked at the source file of a series, in seconds since 1970: by the time in its conversion record,
+    which stays when the files are copied elsewhere, else by the time of the record file; 0 = not known."""
+    for key in ("converted_utc", "failed_utc"):
+        try:
+            when = dt.datetime.fromisoformat(entry[key].replace("Z", "+00:00"))
+            return (when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)).timestamp()
+        except (KeyError, ValueError, AttributeError, OverflowError):
+            continue
+    return modified(entry.get("record"))
+
+
+def modified(path) -> float:
+    try:
+        return os.path.getmtime(path)
+    except (OSError, TypeError):
+        return 0.0
+
+
 def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = False, table: bool = True,
                  catalogued: list | None = None) -> dict:
     """What ImProc's check of the source files says that a reader must be told: files that are incomplete, and
     files that ImProc marked although their series have status ok. Read from the conversion records (`entries`
     of series_status), from <work_dir>/source_checks.csv and, with summary=True, from reports/summary.json;
     {} when there is nothing.
-    table=False: source_checks.csv is of an earlier run (ImProc writes it at the end of the convert step) and is left
-    out; incomplete files are then named from the records. catalogued: the series of the whole catalogue, when
+    The last look at a file counts, whether it is in the table or in a record: ImProc writes the table at the end of
+    the convert step, so a run that was stopped leaves that of the run before; and a run with `limit` leaves records
+    of an earlier refusal although it found the file complete.
+    table=False: source_checks.csv is of an earlier run and is left out. catalogued: the series of the whole catalogue, when
     `entries` is a part of them; ImProc keeps the rows of files that are no longer in the sources, and those are not
     reported."""
     known = {e["source"] for e in (entries if catalogued is None else catalogued)}
@@ -490,10 +514,19 @@ def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = 
              if r.get("outcome") in LOOK_AT and r.get("path") in known]
     out = {}
     refused = [e for e in entries if e["status"] == SOURCE_REFUSED]
-    cut = [r for r in files if r.get("outcome") == INCOMPLETE]
-    if not table:
-        for source, reason in {e["source"]: e.get("reason", "") for e in refused}.items():
-            cut.append({"path": source, "outcome": INCOMPLETE, "reason": reason})
+    written = modified(os.path.join(work_dir, "source_checks.csv"))
+    last = {r["path"]: (written, r) for r in files if r["outcome"] == INCOMPLETE}
+    doubt = {e["source"] for e in refused} | set(last)
+    for e in entries:
+        outcome = INCOMPLETE if e["status"] == SOURCE_REFUSED else e.get("source_check")
+        if (e["source"] in doubt and outcome and "source_check_from" not in e
+                and e["status"] not in (NOT_CONVERTED, OTHER_SOURCE)):
+            when = looked_at(e)
+            before = last.get(e["source"], (-1.0, {}))[0]
+            if when > before or when == before and outcome == INCOMPLETE:           # the times are whole seconds
+                last[e["source"]] = when, {"path": e["source"], "outcome": outcome, "reason": e.get("reason", "")}
+    cut = [r for _, r in last.values() if r["outcome"] == INCOMPLETE]
+    refused = [e for e in refused if last[e["source"]][1]["outcome"] == INCOMPLETE]
     if refused or cut:
         out["incomplete"] = {"meaning": INCOMPLETE_TEXT, "series_refused": len(refused),
                              "source_files_total": len(cut), "source_files": cut[:shown]}
@@ -545,6 +578,29 @@ def set_aside(folders: list, kind: str, roots) -> list:
                 found.update(os.path.join(folder, n) for n in names
                              if parts[-1] == FAILED_DIR or n.endswith(FAILED_SUFFIX))
     return sorted(found)
+
+
+def in_no_manifest(target: str, roots) -> list:
+    """The OME-TIFFs below a folder that no manifest there lists, not even one that a later run moved to _superseded.
+    `improc verify` does not look at them and does not name them. ImProc writes a manifest at the end of a run, of the
+    files that this run made: when a run is stopped before, the next one keeps its verified outputs and lists only its
+    own. Failed and replaced files are not meant."""
+    listed, found = set(), {}
+    for folder, sub, names in os.walk(target):
+        sub[:] = sorted(d for d in sub if roots.contains(os.path.join(folder, d)))
+        # the paths in a manifest are relative to its folder; of a replaced one, to the folder that holds _superseded
+        base = next((os.path.dirname(f) for f in (folder, os.path.dirname(folder))
+                     if os.path.basename(f) == SUPERSEDED_DIR), folder)
+        aside = {SUPERSEDED_DIR, FAILED_DIR, "_staging"} & set(os.path.relpath(folder, target).split(os.sep))
+        for name in names:
+            path = os.path.join(folder, name)
+            if name.endswith("improc_manifest.json"):
+                for f in read_json(path).get("files") or ():
+                    rel = f["path"] if isinstance(f, dict) else f
+                    listed.add(os.path.normcase(os.path.normpath(os.path.join(base, rel))))
+            elif name.endswith(".ome.tif") and not name.endswith(FAILED_SUFFIX) and not aside:
+                found[os.path.normcase(os.path.normpath(path))] = path
+    return sorted(path for key, path in found.items() if key not in listed)
 
 
 def fewer_files(record: dict, shown: int = 20) -> dict:

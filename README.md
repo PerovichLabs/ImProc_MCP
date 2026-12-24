@@ -96,9 +96,10 @@ environment first, as above, and give the full path of its Python in `IMPROC_MCP
 ```
 
 Without ImProc every tool that would run it answers that it is not installed; no file is reported as checked. If a
-check starts and Python itself ends with an error, its exit code is 1 too, the code of a file that fails the check: the
-answer then says that this is not a result. (`improc_verify_series` is different: ImProc ends it with such an error when
-the OME-TIFF is damaged or cut short, so the answer then says "not verified" and why.) This arrangement was tested on Linux only.
+check starts and stops before its end, by an error of Python or from outside, its exit code can be 1 too, the code of a
+file that fails the check: when the line is missing with which ImProc gives the result, the answer says that this is not
+a result. (`improc_verify_series` is different: ImProc can end it with such an error when the OME-TIFF is damaged or cut
+short, so the answer then says "not verified" and why.) This arrangement was tested on Linux only.
 
 ### Claude Desktop extension (experimental)
 
@@ -249,8 +250,8 @@ with `improc_job_status` or `improc_job_result`.
 - States: `running`, `finished` (with ImProc's exit code), `cancelled`, `lost` (ended without an exit code, for
   example because the computer was shut down; treat it as failed). A job is `lost` when the process that
   watches its command has not reported for 30 s, or has not reported at all 300 s after the start (a first
-  start on Windows can take a minute). If the lock shows that the command still runs, the answer has
-  `command_still_runs: true`, and `improc_cancel_job` can still stop it.
+  start on Windows can take a minute). If the lock shows that the command still runs, the answer (also of
+  `improc_list_jobs`) has `command_still_runs: true`, and `improc_cancel_job` can still stop it.
 - A run that is started again skips the series ImProc already verified, as ImProc does. After a run with `force` that
   was stopped, only another run with `force` replaces the series it did not reach: they still have their earlier,
   verified output.
@@ -267,8 +268,9 @@ The answer about a catalogue or conversion counts the series by the status of th
 - **When it has ended**, they hold every series of the catalogue, also those converted by an earlier run, and
   `records_written_by_this_job` says how many records are new.
 - **After a later run on the same `work_dir`** the records of both are the same files. The answer about the earlier job
-  then holds `later_run`, its counts are those of now, and its `plain_success` is `null` (not known any more). Its exit
-  code and its lines of the console and of `run.log` stay its own. A later job that ran nothing does not count.
+  then holds `later_run`, its counts are those of now, and the `plain_success` of a job with exit code 0 is `null` (not
+  known any more). Its exit code and its lines of the console and of `run.log` stay its own; when `run.log` was removed
+  or replaced since, `run_log_note` says so. A later job that ran nothing does not count.
 - `NO_RECORD` is the status of a series that no run has selected yet, or whose conversion ended with an error for which
   ImProc writes no record (for example a full disk). The error is in `run.log`: `what=run_log` with `name=ERROR`.
 - `improc_read_records` always counts every record. While a job runs, its answer names it under `running_job`.
@@ -286,8 +288,8 @@ Passed through from ImProc, with the meaning as text in `exit_code_meaning`.
 |---|---|---|---|
 | catalogue, conversion | every requested step ran, no item failed | an item failed, nothing was selected, or the run stopped with an error | wrong command line or configuration, or the run could not start (for example no Java or Bio-Formats) |
 | `improc_check_sources` | no file was found incomplete (marked files, and files counted as `not checked`, do not change the code) | a file is incomplete or not readable, a folder could not be listed, or no vendor file was found | nothing was checked |
-| `improc_verify_output` | every listed data file matches and none is missing (a changed run record, such as a `conversion.json` or a log, is only named in the console lines) | a data file differs or a file is missing (for a replaced file the line says where it was moved to) | nothing was checked, or the check ended early at a manifest or file that cannot be read |
-| `improc_verify_series` | verified | not verified: the pixels, or only metadata such as channel names (the lines `FAIL` say which), or the OME-TIFF could not be read to its end | nothing was checked |
+| `improc_verify_output` | every listed data file matches and none is missing (a changed run record, such as a `conversion.json` or a log, is only named in the console lines; an OME-TIFF that no manifest lists is named in the answer, see below) | a data file differs or a file is missing (for a replaced file the line says where it was moved to) | nothing was checked, or the check ended early at a manifest or file that cannot be read |
+| `improc_verify_series` | verified | not verified: the pixels, or only metadata such as channel names (the lines `FAIL` say which), or the OME-TIFF could not be read to its end | nothing was verified, for example because a file cannot be read (also an OME-TIFF that is cut very short) |
 | `improc_qa` | every series in scope converted and analysed | at least one was not, the scope is empty, or a table of the steps `render` or `analyse` is not there and nothing was checked | nothing was checked |
 
 ### Incomplete and marked source files
@@ -323,11 +325,14 @@ These are in no count of series, so the answer of the job and `improc_read_recor
 | `unreadable_source_files` | ImProc could not open the file. A file that is cut short can be the cause, for example a `.vsi` whose `.ets` file is incomplete; it does not get the status `REFUSED_INCOMPLETE_SOURCE`. Run `improc_check_sources` on it. | 1 |
 | `folders_not_read` | A source folder is not there or cannot be read, for example on a drive that is not connected. | 1 |
 | `series_without_a_date` | Images for which the file gives no acquisition date, for example `.ims` files. ImProc holds them back (action `hold:NODATE`) unless the configuration says `undated.action: convert`. | **0** |
-| `source_files_without_pixel_data` | The file is there and its pixel files are not, for example a `.vsi` without its folder of `.ets` files. (No reason against `plain_success` when a converted file of the same name lies elsewhere in the sources.) | **0** |
-| `source_files_taken_for_thumbnails` | The file holds nothing but 8-bit colour images of at most 1024 x 1024 pixels, which ImProc takes for thumbnails. | **0** |
-| `series_left_out` | How many single series a rule leaves out, by action: `skip:thumbnail`, `skip:lasx_derived`, `skip:duplicate-series`. | 0 |
-| `files_left_out` | How many files ImProc never converts, by class and ending: `other` (it takes only `.vsi`, `.lif`, `.oif`, `.oib`, `.oir`, `.czi`, `.nd2`, `.lsm` and `.ims`), `derived_tif` (every `.tif`, taken for an export) and `duplicate`. | 0 |
+| `source_files_without_pixel_data` | The file is there and its pixel files are not, for example a `.vsi` without its folder of `.ets` files. `converted_copy` names a converted file of the same name elsewhere in the sources: a copy, or another image with that name. | **0** |
+| `source_files_taken_for_thumbnails` | ImProc found nothing but 8-bit colour images of at most 1024 x 1024 pixels, which it takes for thumbnails. The image can be a real one; for a `.vsi` it can also mean that its `.ets` files hold no image that can be read. | **0** |
+| `series_left_out` | How many single series a rule leaves out, by action: `skip:thumbnail`, `skip:lasx_derived`, `skip:duplicate-series` and `skip:class-not-in-include_classes`. | 0 |
+| `files_left_out` | How many files ImProc never converts, by class and ending: `other` (it takes only `.vsi`, `.lif`, `.oif`, `.oib`, `.oir`, `.czi`, `.nd2`, `.lsm` and `.ims`), `derived_tif` (every `.tif`, taken for an export) and `duplicate` (another file with the same images stands for this one, and can itself be held back or fail). | 0 |
 | `source_files_without_image_series` | The file holds no image, for example an empty LAS X project. | 0 |
+
+The exit code is the one that these alone give. When the sources hold nothing else to convert, `improc_convert` ends with
+exit code 1, because no series was selected.
 
 Outputs that did not pass are in `tif/_failed/` and files that a later run replaced are in folders
 `_superseded`. `improc_read_records` lists them with `what=failed_outputs` and `what=superseded`; none of them
@@ -335,6 +340,10 @@ is counted as a converted series. For `improc_verify_output` this means:
 
 - ImProc's manifests list the failed outputs like all others. Exit code 0 does not say that they are good, and one that
   you have removed counts as missing (exit code 1).
+- An OME-TIFF that no manifest lists is not checked, and ImProc does not name it. A run writes its manifest at its end, so
+  the outputs of a run that was stopped can be in none. The answer names them under `ome_tiffs_not_checked`.
+- While a run is at work on the same folder, a file that it replaces counts as changed or missing until its new manifest
+  is written. The answer says so when a run of this server was at work during the check.
 - A file that only the manifest of an earlier run lists (these manifests are in folders `_superseded`) is checked against
   that one. `include_superseded` checks every earlier manifest in full: files that a later run replaced are then reported
   as changed or missing, with exit code 1.

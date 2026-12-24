@@ -65,14 +65,25 @@ def set_aside(path):
     folder = os.path.join(os.path.dirname(path), "_superseded")
     os.makedirs(folder, exist_ok=True)
     to = os.path.join(folder, f"{utc()}__{os.path.basename(path)}")
-    for _ in range(200):
+    move(path, to)
+    return to
+
+
+def move(path, to):
+    """os.replace, tried for a while: on Windows it fails as long as the server has one of the files open."""
+    for _ in range(500):
         try:
-            os.replace(path, to)
-            return to
-        except PermissionError:             # Windows: the server reads the file at this moment
+            return os.replace(path, to)
+        except PermissionError:
             time.sleep(0.02)
     os.replace(path, to)
-    return to
+
+
+def write_json(path, content):
+    """Under another name first, as ImProc does: a reader never sees a part of a record."""
+    with open(path + ".tmp", "w", encoding="utf8") as fh:
+        json.dump(content, fh)
+    move(path + ".tmp", path)
 
 
 def gate(cfg, name):
@@ -195,11 +206,10 @@ def not_accepted(row):
         return
     moved = set_aside(row["out_tif"])
     set_aside(record)
-    with open(record, "w", encoding="utf8") as fh:
-        json.dump({"status": "FAILED_NOT_CONVERTED", "failed_utc": now(), "source": row["path"],
-                   "source_series": int(row["series"]), "output_moved_to": moved,
-                   "reason": "the source file has changed. The file was moved aside and the conversion that replaces "
-                             "it has not passed."}, fh)
+    write_json(record, {"status": "FAILED_NOT_CONVERTED", "failed_utc": now(), "source": row["path"],
+                        "source_series": int(row["series"]), "output_moved_to": moved,
+                        "reason": "the source file has changed. The file was moved aside and the conversion that "
+                                  "replaces it has not passed."})
 
 
 def convert(cfg, work, args):
@@ -234,11 +244,17 @@ def convert(cfg, work, args):
                     not_accepted(other)
         session, record = os.path.dirname(row["out_folder"]), record_of(row)
         check = checks[row["path"]]
-        if not args.force and os.path.isfile(record):
+        done = False
+        if os.path.isfile(record):
             with open(record, encoding="utf8") as fh:
-                if json.load(fh)["status"] == "ok":
-                    log(work, f"skip {row['out_base']}: verified before")
-                    continue
+                done = json.load(fh)["status"] == "ok"
+        refused = check["outcome"] == "incomplete" and refuse
+        if refused and done:            # counted as failed; the output of another state of the file and its record stay
+            failed += 1
+            continue
+        if done and not args.force:
+            log(work, f"skip {row['out_base']}: verified before")
+            continue
         behave, converted_utc = behaviour(row), now()
         if behave in ("CHANGED", "NODATE"):
             behave = None
@@ -246,11 +262,10 @@ def convert(cfg, work, args):
         gate(cfg, f"series_{row['series']}")
         os.makedirs(row["out_folder"], exist_ok=True)
         os.makedirs(os.path.dirname(record), exist_ok=True)
-        if check["outcome"] == "incomplete" and refuse:
-            with open(record, "w", encoding="utf8") as fh:
-                json.dump({"status": "REFUSED_INCOMPLETE_SOURCE",
-                           "reason": f"the source file is incomplete: {check['reason']}", "failed_utc": now(),
-                           "source": row["path"], "source_series": int(row["series"]), "source_check": check}, fh)
+        if refused:
+            write_json(record, {"status": "REFUSED_INCOMPLETE_SOURCE",
+                                "reason": f"the source file is incomplete: {check['reason']}", "failed_utc": now(),
+                                "source": row["path"], "source_series": int(row["series"]), "source_check": check})
             failed += 1
             continue
         moved = None
@@ -260,11 +275,10 @@ def convert(cfg, work, args):
                 moved = set_aside(row["out_tif"])
                 if os.path.isfile(record):
                     set_aside(record)
-                with open(record, "w", encoding="utf8") as fh:
-                    json.dump({"status": "FAILED_NOT_CONVERTED", "failed_utc": now(), "source": row["path"],
-                               "source_series": int(row["series"]), "output_moved_to": moved,
-                               "reason": "--force. The file was moved aside and the conversion that replaces it "
-                                         "has not passed.", "error": "stand-in failure"}, fh)
+                write_json(record, {"status": "FAILED_NOT_CONVERTED", "failed_utc": now(), "source": row["path"],
+                                    "source_series": int(row["series"]), "output_moved_to": moved,
+                                    "reason": "--force. The file was moved aside and the conversion that replaces it "
+                                              "has not passed.", "error": "stand-in failure"})
                 failed += 1
                 log(work, f"{row['out_base']}: FAILED_NOT_CONVERTED")
                 continue
@@ -294,15 +308,13 @@ def convert(cfg, work, args):
         if behave:
             rec.update(reason=f"stand-in failure {behave}", step="verify")
             failed += 1
-        with open(record, "w", encoding="utf8") as fh:
-            json.dump(rec, fh)
+        write_json(record, rec)
         manifest, listed = os.path.join(session, "improc_manifest.json"), {}
         if os.path.isfile(manifest):
             with open(manifest, encoding="utf8") as fh:
                 listed = json.load(fh)["files"]
         listed[os.path.relpath(out, session).replace(os.sep, "/")] = hashlib.sha256(data).hexdigest()
-        with open(manifest, "w", encoding="utf8") as fh:
-            json.dump({"files": listed}, fh)
+        write_json(manifest, {"files": listed})
         log(work, f"{row['out_base']}: {rec['status']}")
     write_source_checks(work, rows, checks)
     for outcome, n in look.items():
@@ -358,7 +370,7 @@ def verify(argv):
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "verification.json"), "w", encoding="utf8") as fh:
         json.dump({"status": "ok" if same else "FAILED_VERIFICATION"}, fh)
-    print("verified" if same else "NOT verified")
+    print(("VERIFIED: " if same else "NOT VERIFIED: ") + args.ome_tiff)
     return 0 if same else 1
 
 

@@ -62,7 +62,7 @@ def main(argv):
                 elif sha256(path) != digest:
                     print(f"  CHANGED  ome {rel}")
                     bad += 1
-        print(f"{bad} problems")
+        print(f"verify: {bad} problems")
         return 1 if bad else 0
     print("usage", file=sys.stderr)
     return 2

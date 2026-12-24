@@ -89,9 +89,14 @@ Counts of a run (`api.py`, `records.py`, `_runjob.py`)
   job that has not written its own. The job record holds the time and size
   of the tables before and after the run for this.
 - A job whose `work_dir` was used by a later run says so (`later_run`), and
-  its `plain_success` is then `null`: not known any more. Its exit code and
-  its lines of `run.log` stay its own. A later job that ran nothing, for
-  example for want of Java, does not count as a run.
+  the `plain_success` of a job with exit code 0 is then `null`: not known any
+  more. Its exit code and its lines of `run.log` stay its own; when the log
+  was removed or replaced since, `run_log_note` says so. A later job that ran
+  nothing, for example for want of Java, does not count as a run.
+- For an incomplete source file the last look counts: the table of the last
+  run, or a newer conversion record of a run that was stopped. A file that an
+  earlier run refused is not given as the reason for the exit code of a run
+  that did not select it.
 - A series without a record after a run can have failed with an error for
   which ImProc writes none (a full disk). The answer says so, and
   `improc_read_records` with `what=run_log` and `name=ERROR` gives the lines.
@@ -107,10 +112,12 @@ Files and images that the catalogue leaves out (`api.py`, `records.py`)
 
 - `series_without_a_date`: images for which the file gives no acquisition
   date (real). ImProc holds them back unless the configuration says
-  `undated.action: convert`, and ends with exit code 0. Before, nothing in
-  the answer named them and `plain_success` was true; it is now false.
-- `source_files_taken_for_thumbnails`: complete files that hold only small
-  8-bit colour images, which ImProc does not convert (real).
+  `undated.action: convert`, and does not count them in its exit code (0, or 1
+  when nothing else can be converted). Before, nothing in the answer named
+  them and `plain_success` was true; it is now false.
+- `source_files_taken_for_thumbnails`: files in which ImProc finds only small
+  8-bit colour images, which it does not convert (real). `plain_success` is
+  false.
 - `series_left_out`: the number of single series that a rule leaves out, by
   action.
 - `files_left_out`: the number of files that ImProc never converts, by class
@@ -120,8 +127,9 @@ Files and images that the catalogue leaves out (`api.py`, `records.py`)
   series is no longer among them; it is in
   `source_files_without_image_series`.
 - `source_files_without_pixel_data`: files whose pixel files are missing.
-  ImProc ends with exit code 0 for them. `plain_success` is false unless a
-  converted file of the same name lies elsewhere in the sources.
+  ImProc's exit code does not count them. `plain_success` is false, also when
+  a converted file of the same name lies elsewhere in the sources
+  (`converted_copy`): that can be another image.
 - `folders_not_read`: source folders that are not there or not readable.
 
 Checks that did not run (`api.py`)
@@ -130,10 +138,16 @@ Checks that did not run (`api.py`)
   tool that would run it refuses and says so. Before, `improc_verify_output`
   and `improc_check_sources` ended with exit code 1, which reads as a failed
   check. ImProc is not looked for in the folder the server was started in.
-- When a check ends with an error of Python (exit code 1), the answer says
-  that this is not a result. `improc_verify_series` is the exception: ImProc
-  ends it in this way when the OME-TIFF is damaged or cut short, and the
-  answer says "not verified" (real).
+- Exit code 1 of a check counts as its result only when the console has the
+  line with which ImProc gives it. Without that line the check stopped before
+  its end (an error of Python, or a process ended from outside), and the
+  answer says that this is not a result. `improc_verify_series` is the
+  exception: ImProc can end it in this way when the OME-TIFF is damaged or cut
+  short, and the answer says "not verified" (real).
+- `improc_verify_output` names OME-TIFFs that no manifest lists
+  (`ome_tiffs_not_checked`), for example of a run that was stopped before it
+  wrote its manifest, and says when a run was at work on the folder during the
+  check.
 - The meanings of the exit codes of the four checks say what each code
   covers (read in the source of ImProc 1.3.1). Exit code 1 of
   `improc_verify_series` can be metadata only; exit code 1 of `improc_qa`

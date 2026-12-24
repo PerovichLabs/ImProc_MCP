@@ -56,9 +56,18 @@ def test_the_kinds_of_header_only_are_told_apart(tmp_path):
                  "x.vsi,header_only,; only cellSens thumbnail readable,\n"                 # its .ets files hold no image
                  "y.vsi,header_only,no .ets pixel folder; only cellSens thumbnail readable,/elsewhere/y.vsi\n")
     found = records.not_taken_in(str(tmp_path))
-    assert [f["path"] for f in found["source_files_taken_for_thumbnails"]["source_files"]] == ["photo.lif"]
+    # the second one: its .ets files are there, and hold a small colour image or none that can be read
+    assert [f["path"] for f in found["source_files_taken_for_thumbnails"]["source_files"]] == ["photo.lif", "x.vsi"]
     lack = found["source_files_without_pixel_data"]
-    assert [f["path"] for f in lack["source_files"]] == ["x.vsi", "y.vsi"] and lack["without_a_converted_copy"] == 1
+    assert [f["path"] for f in lack["source_files"]] == ["y.vsi"] and lack["without_a_converted_copy"] == 0
+    assert all("happens to have its name" in found[key]["meaning"] for key in found)
+
+
+def test_a_folder_with_nothing_but_undated_images_says_what_was_left_out(site):
+    site.source("a", [("s1", "NODATE")])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 1 and "nothing else to convert: 1 series without" in run["exit_code_meaning"]
 
 
 def test_series_left_out_by_a_rule_are_counted(site):

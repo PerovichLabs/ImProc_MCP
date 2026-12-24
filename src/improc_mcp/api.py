@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -22,7 +23,7 @@ import time
 import yaml
 
 from . import IMPROC_VERSION, __version__, records
-from ._runjob import LOCK_NAME, close_lock, lock_text, table_stamps, take_lock
+from ._runjob import LOCK_NAME, close_lock, lock_text, log_mark, table_stamps, take_lock
 from .jobs import CANCELLED, FINISHED, LOST, RUNNING, JobError, JobStore, read_tail
 from .roots import OutsideRoots, Roots
 
@@ -36,8 +37,9 @@ REPORT_STEP = ("summary.json and conversion_log.csv are written by the report st
 PIPELINE_CODES = {
     0: "every requested step ran and no item failed",
     1: "at least one item failed, or nothing was selected, or the run was stopped by an error; see console and "
-       "run.log. A source file that is incomplete is refused as a whole and its series count as failed here; a "
-       "catalogue that finds no image series ends with this code too",
+       "run.log. A source file that is incomplete is refused as a whole and its series count as failed here. A "
+       "catalogue that finds no image series ends with this code too, and so does a run of which only a manifest could "
+       "not be written (console: 'manifest for ... not written': its new files are then in no manifest)",
     2: "wrong command line or configuration, or the run could not start (for example no Java or Bio-Formats in "
        "ImProc's environment, or work_dir not writable); nothing was run",
 }
@@ -56,8 +58,9 @@ VERIFY_SERIES_CODES = {
     1: "not verified: the console names each check that failed in a line that begins with FAIL. That can be the pixels "
        "or only metadata, for example channel names or the pixel size; without such a line the manifest of the check "
        "could not be written",
-    2: "nothing was checked: a file that cannot be read, a series that is not there, an output folder or a layout that "
-       "ImProc refuses, or no Java or Bio-Formats in ImProc's environment (the console says which)",
+    2: "nothing was verified: a file that cannot be read (also an OME-TIFF that is cut very short), a series that is not "
+       "there, an output folder or a layout that ImProc refuses, or no Java or Bio-Formats in ImProc's environment (the "
+       "console says which)",
 }
 QA_CODES = {
     0: "every series in scope was converted and analysed",
@@ -78,13 +81,23 @@ CHECK_SOURCES_CODES = {
 CODES = {"check_sources": CHECK_SOURCES_CODES, "catalog": PIPELINE_CODES, "convert": PIPELINE_CODES,
          "verify_output": VERIFY_OUTPUT_CODES, "verify_series": VERIFY_SERIES_CODES, "qa": QA_CODES}
 PIPELINE_KINDS = ("catalog", "convert")
-PYTHON_ERROR = ("the command stopped with an error of Python or Java before its end (see console_tail): this is not a "
-                "result, and nothing is known about a file that no line before the error names. improc_environment says which version of ImProc is "
-                "installed")
-READ_ERROR = ("not verified: the check stopped with an error while it read the files (the last lines of console_tail say "
-              "which), so the OME-TIFF was not shown to be equal to its source. An OME-TIFF that is damaged or cut short "
-              "ends the check in this way; so can the source file, too little Java heap (jvm_heap) or an output folder that "
-              "cannot be written. improc_verify_output compares the OME-TIFF with its manifest")
+# How the line begins with which a check of ImProc 1.3.1 gives its result. Without it exit code 1 is not the code of the
+# check: it is also that of Python and Java for an error, and on Windows that of a process stopped from outside
+RESULT_LINES = {"verify_output": "verify: ", "check_sources": "check_sources: ", "qa": "qa_full_run: ",
+                "verify_series": ("VERIFIED: ", "NOT VERIFIED: ")}
+NO_RESULT = ("the command stopped before its end, with an error of Python or Java or from outside (see console_tail): "
+             "this is not a result, and nothing is known about a file that no line before names. improc_environment "
+             "says which version of ImProc is installed")
+READ_ERROR = ("not verified: the check stopped before its end (the last lines of console_tail say why, if there was an "
+              "error), so the OME-TIFF was not shown to be equal to its source. An OME-TIFF that is damaged or cut short "
+              "ends the check in this way; so can the source file, too little Java heap (jvm_heap) or an output folder "
+              "that cannot be written. improc_verify_output compares the OME-TIFF with its manifest")
+NOT_LISTED = (". NOT CHECKED: {n} OME-TIFF(s) that no manifest lists (see ome_tiffs_not_checked), for example of a run that "
+              "was stopped before it wrote its manifest. This check says nothing about them; improc_verify_series compares "
+              "one of them with its source")
+MEANWHILE = (". Job {job} was at work on this folder during the check: a file that it replaced counts as CHANGED or MISSING "
+             "until it has ended and has written its manifests, and its new files are in no manifest yet. That is no "
+             "damage: check again when the job has ended")
 # the command did not come to its files: Python or Java did not start, or a part of ImProc is missing
 NOT_STARTED = re.compile(r"Fatal Python error|Error occurred during initialization of VM|.*: No module named |"
                          r"(ImportError|ModuleNotFoundError|SyntaxError)\b")
@@ -146,6 +159,23 @@ def size(path: str):
         return None
 
 
+def overlap(one, other) -> bool:
+    """Whether one of two folders is the other one or lies inside it."""
+    if not one or not other:
+        return False
+    keys = [os.path.normcase(os.path.realpath(p)) for p in (one, other)]
+    try:
+        return os.path.commonpath(keys) in keys
+    except ValueError:                           # on different drives
+        return False
+
+
+def ran_nothing(job: dict) -> bool:
+    """Whether a job that has ended had changed nothing: ImProc refused to start, or its command was never started."""
+    return job["state"] == FINISHED and (job["exit_code"] == 2 or any(
+        text in job.get("error", "") for text in ("nothing was run", "could not be started")))
+
+
 def meaning(kind: str, code) -> str:
     if code is None:
         return "no exit code was recorded"
@@ -161,6 +191,8 @@ class Api:
         self.python = python or sys.executable
         if os.path.dirname(self.python):         # jobs run in a folder of their own: a relative path would not do
             self.python = os.path.abspath(self.python)
+        else:                                    # a bare name: Windows would look beside this server's Python first
+            self.python = shutil.which(self.python) or self.python
 
     # ------------------------------------------------------------------ helpers
     def _config(self, config_file: str) -> tuple:
@@ -238,7 +270,7 @@ class Api:
     def _describe(self, job: dict, tail_lines: int) -> dict:
         """What a client is told about a job: its state and exit code as they are, what the code means, the last
         lines of its output and, for a run, what the records and tables of ImProc say about it."""
-        out = {k: v for k, v in job.items() if k not in ("tables_before", "tables_after", "run_log_end")}
+        out = {k: v for k, v in job.items() if k not in ("tables_before", "tables_after", "run_log_end", "run_log_mark")}
         kind, state, code = job["kind"], job["state"], job.get("exit_code")
         forced = "--force" in (job.get("command") or [])
         out["ok"] = state == FINISHED and code == 0
@@ -253,20 +285,67 @@ class Api:
         else:
             out["exit_code_meaning"] = job.get("error", "") + (
                 FORCED_TEXT if forced and not job.get("command_still_runs") else "")
-        if state == FINISHED and code == 1 and kind not in PIPELINE_KINDS:
-            # Python's and Java's own exit code for an error is 1 too. A run logs such errors itself and goes on
+        if state == FINISHED and code == 1 and kind in RESULT_LINES:       # a run logs its errors itself and goes on
             lines = self.jobs.console_tail(job["job_id"], 400)
-            if any(NOT_STARTED.match(line) for line in lines):
-                out["exit_code_meaning"] = PYTHON_ERROR
-            elif any(line.startswith("Traceback (most recent call last)") for line in lines):
-                out["exit_code_meaning"] = READ_ERROR if kind == "verify_series" else PYTHON_ERROR
+            if not any(line.startswith(RESULT_LINES[kind]) for line in lines):
+                out["exit_code_meaning"] = (READ_ERROR if kind == "verify_series" and not any(
+                    NOT_STARTED.match(line) for line in lines) else NO_RESULT)
+        if kind == "verify_output" and state == FINISHED and code in (0, 1):
+            self._what_was_not_checked(job, out)
         out["console_tail"] = self.jobs.console_tail(job["job_id"], tail_lines)
         if job.get("run_log"):
-            out["run_log_tail"] = read_tail(job["run_log"], tail_lines, start=job.get("run_log_offset", 0),
-                                            end=job.get("run_log_end"))
+            out["run_log_tail"] = self._log_lines(job, tail_lines)
+            if self._place_in_log(job)[0] is None:
+                out["run_log_note"] = (
+                    "run.log is not the file that this job wrote to: it was removed or replaced since. console_tail has "
+                    "the lines that the job printed")
         if kind in PIPELINE_KINDS and job.get("work_dir"):
             self._describe_run(job, out, forced)
         return records.shorten(out)
+
+    def _place_in_log(self, job: dict) -> tuple:
+        """Where the lines of a job in run.log begin and end (None: at the end of the file); (None, 0) when the file is
+        not the one that the job wrote to."""
+        begin, end = job.get("run_log_offset", 0), job.get("run_log_end")
+        if end is None and job["state"] != RUNNING:        # it did not report its end: the lines up to the next run
+            end = min((j["run_log_offset"] for j in self._jobs_on(job["work_dir"])
+                       if j["job_id"] > job["job_id"] and "run_log_offset" in j), default=None)
+            if end is not None and end < begin:
+                return None, 0
+        elif end and job.get("run_log_mark"):
+            try:
+                same = os.path.getsize(job["run_log"]) >= end and log_mark(job["run_log"], end) == job["run_log_mark"]
+            except OSError:
+                same = False
+            if not same:
+                return None, 0
+        return begin, end
+
+    def _log_lines(self, job: dict, lines: int) -> list:
+        """The last lines that a job wrote into run.log."""
+        begin, end = self._place_in_log(job)
+        return read_tail(job["run_log"], lines, start=begin or 0, end=end)
+
+    def _what_was_not_checked(self, job: dict, out: dict) -> None:
+        """Add to the answer about `improc verify` what its exit code does not say: that a run was at work on the folder
+        meanwhile, or that OME-TIFFs lie there which no manifest lists."""
+        target, begun, ended = job.get("target") or "", job.get("started_utc") or "", job.get("ended_utc") or ""
+        for j in self.jobs.list():
+            if j["kind"] in PIPELINE_KINDS and not ran_nothing(j) and (
+                    overlap(target, j.get("output_root")) or overlap(target, j.get("work_dir"))):
+                # whole seconds: a run that ended in the second in which the check began was over by then
+                if (j.get("started_utc") or "") <= ended and (
+                        self._at_work(j) or (j.get("ended_utc") or "") > begun):
+                    out["exit_code_meaning"] += MEANWHILE.format(job=j["job_id"])
+                    return
+        if os.path.isdir(target):
+            try:
+                loose = records.in_no_manifest(target, self.roots)
+            except (records.RecordError, OSError, AttributeError, KeyError, TypeError, ValueError):
+                return                           # a manifest that is not as ImProc writes it
+            if loose:
+                out["ome_tiffs_not_checked"] = {"files_total": len(loose), "files": loose[:20]}
+                out["exit_code_meaning"] += NOT_LISTED.format(n=len(loose))
 
     def _describe_run(self, job: dict, out: dict, forced: bool) -> None:
         """Add to `out` what ImProc's records and tables say about a catalogue or conversion."""
@@ -276,12 +355,11 @@ class Api:
 
         # Which tables did this job write? ImProc leaves those of an earlier run in place until it writes its own,
         # and a later run replaces those of this job. A later job that ran nothing changed nothing.
-        def ran(j):
-            return not (j["state"] == FINISHED and (j["exit_code"] == 2 or any(
-                text in j.get("error", "") for text in ("nothing was run", "could not be started"))))
         before, after, now = job.get("tables_before") or {}, job.get("tables_after"), table_stamps(work)
-        later = next((j["job_id"] for j in self._jobs_on(work)
-                      if j["job_id"] > job["job_id"] and j["kind"] in PIPELINE_KINDS and ran(j)), None)
+        jobs = self._jobs_on(work)
+        later = next((j["job_id"] for j in jobs
+                      if j["job_id"] > job["job_id"] and j["kind"] in PIPELINE_KINDS and not ran_nothing(j)), None)
+        converting = any(j["kind"] == "convert" and self._at_work(j) for j in jobs)       # this job or a later one
         replaced = bool(later) if after is None else after != now
         own = [n for n in now if now[n] != before.get(n) and (now[n] == after.get(n) if after else not later)]
         stale = bool(later or replaced)
@@ -298,6 +376,7 @@ class Api:
             entries = records.series_status(work, self.roots)
         except (records.RecordError, OSError) as err:
             out["series"] = {"unknown": str(err)}
+            out["plain_success"] = None if out["ok"] else False                 # the records cannot say it (any more)
         else:
             since = records.started(job.get("started_utc"))
             mine, older, waiting, outside, none = [], [], 0, 0, 0
@@ -308,8 +387,9 @@ class Api:
                     outside += 1
                 elif not records.written_since(e, since):
                     older.append(e)
-                elif state == RUNNING and e["status"] == records.NOT_CONVERTED and not e.get("error"):
+                elif converting and e["status"] == records.NOT_CONVERTED and not e.get("error"):
                     waiting += 1          # written for every series of a file before the first one is converted
+                    e["waits"] = True
                 else:
                     mine.append(e)
             if state == RUNNING and converts:
@@ -348,11 +428,16 @@ class Api:
                 if none:
                     series["note"] += (". NO_RECORD = selected by no run yet, or failed with an error that is only in "
                                        "run.log (improc_read_records what=run_log, name=ERROR): not in failed_records")
+                if waiting:
+                    series["waiting_output_moved_aside"] = waiting
+                    series["note"] += (". waiting_output_moved_aside = series (FAILED_NOT_CONVERTED) whose earlier output "
+                                       "was moved aside by the run that is at work now and whose new conversion has not "
+                                       "ended: not in failed_records")
             if "catalog" in steps and "catalog_series.csv" not in own and not stale:
                 series["catalogue_note"] = ("the catalogue step of this job has written no table"
                                             + (" yet" if state == RUNNING else "")
                                             + ": these are the series of an earlier catalogue")
-            bad = [e for e in counted if e["status"] not in records.NOT_A_FAILURE]
+            bad = [e for e in counted if e["status"] not in records.NOT_A_FAILURE and not e.pop("waits", None)]
             series["failed_records"] = bad[:20]
             series["failed_records_total"] = len(bad)
             out["series"] = series
@@ -367,12 +452,19 @@ class Api:
                 out["source_check"] = check
                 if converts and state != RUNNING and not looked and not stale:
                     check["note"] = ("this job wrote no source_checks.csv (it did not come to the end of the convert step): "
-                                     "what is said here is of an earlier run, and out of date for a file that was copied "
-                                     "again since")
+                                     "what is said here of a file that none of its records names is of an earlier run, and "
+                                     "out of date if the file was copied again since")
             # ImProc's exit code is not changed; these two say what it does not
-            if "incomplete" in check and state == FINISHED and code == 1 and looked and not stale:
-                out["exit_code_meaning"] += (". SOURCE INCOMPLETE: " + check["incomplete"]["meaning"]
-                                             + " (see source_check.incomplete)")
+            if "incomplete" in check and state == FINISHED and looked and not stale:
+                # ImProc keeps the rows of files that a run did not select. A refused file whose series have a verified
+                # output gets no new record: only the log tells
+                if code == 1 and (any(e["status"] == records.SOURCE_REFUSED for e in mine) or any(
+                        "the source file is incomplete" in line for line in self._log_lines(job, 100_000))):
+                    out["exit_code_meaning"] += (". SOURCE INCOMPLETE: " + check["incomplete"]["meaning"]
+                                                 + " (see source_check.incomplete)")
+                else:
+                    check["note"] = ("the files under incomplete were found so by an earlier run: this job did not select "
+                                     "them, and they are not the reason for its exit code")
             if "to_look_at" in check and out["ok"] and not stale:
                 out["exit_code_meaning"] += (". NOT A PLAIN SUCCESS: " + check["to_look_at"]["meaning"]
                                              + " (see source_check.to_look_at)")
@@ -388,16 +480,19 @@ class Api:
         missed = [(n, what, key) for n, what, key in (
             (found.get("series_without_a_date", {}).get("series_total", 0),
              "series without an acquisition date", "series_without_a_date"),
-            (found.get("source_files_without_pixel_data", {}).get("without_a_converted_copy", 0),
+            (found.get("source_files_without_pixel_data", {}).get("source_files_total", 0),
              "source file(s) without their pixel files", "source_files_without_pixel_data"),
-            (found.get("source_files_taken_for_thumbnails", {}).get("without_a_converted_copy", 0),
+            (found.get("source_files_taken_for_thumbnails", {}).get("source_files_total", 0),
              "source file(s) taken for thumbnails", "source_files_taken_for_thumbnails")) if n]
         if missed or "not_taken_in_unknown" in found:
             if out.get("plain_success"):
                 out["plain_success"] = False
         if missed and state == FINISHED and code in (0, 1):
-            out["exit_code_meaning"] += (". LEFT OUT BY THE CATALOGUE, which the exit code does not say: "
-                                         + "; ".join(f"{n} {what} (see {key})" for n, what, key in missed))
+            nothing_else = code == 1 and out.get("series", {}).get("to_convert") == 0
+            out["exit_code_meaning"] += (
+                (". LEFT OUT BY THE CATALOGUE, and there was nothing else to convert: " if nothing_else else
+                 ". LEFT OUT BY THE CATALOGUE, which the exit code does not say: ")
+                + "; ".join(f"{n} {what} (see {key})" for n, what, key in missed))
         if state == FINISHED and code == 1:
             for key, files, text, advice in (
                     ("unreadable_source_files", "source_files",
@@ -541,7 +636,7 @@ class Api:
         if force:
             command += ["--force"]
         return self._start(kind, command, wait_seconds, work_dir=os.path.abspath(cfg["work_dir"]),
-                           config_file=path, steps=steps)
+                           config_file=path, steps=steps, output_root=os.path.abspath(cfg["output_root"]))
 
     def catalog(self, config_file: str, wait_seconds: float = 20) -> dict:
         """Run the catalogue step: list the source folders and what would be converted. Converts nothing."""
@@ -621,6 +716,10 @@ class Api:
             close_lock(lock)
         return lock is None
 
+    def _at_work(self, job: dict) -> bool:
+        """Whether the command of a job runs now, also when the process that watches it is gone."""
+        return job["state"] == RUNNING or job["state"] == LOST and self._goes_on(job)
+
     def _job(self, job_id: str) -> dict:
         """The job. "lost" is said only after a second look: when the computer was asleep, the heartbeat is old until
         the runner's next turn, up to a second later."""
@@ -659,6 +758,9 @@ class Api:
                 "target")
         out = {"jobs_total": len(jobs),
                "jobs": [{k: j[k] for k in keys if k in j} for j in jobs[:min(max(int(limit), 1), MAX_JOBS)]]}
+        for job, shown in zip(jobs, out["jobs"]):
+            if job["state"] == LOST and self._goes_on(job):
+                shown["command_still_runs"] = True
         if damaged:
             out["damaged_job_records"] = damaged[:MAX_JOBS]      # improc_job_status gives the reason
         return out
@@ -683,7 +785,7 @@ class Api:
         series_status, series_record, conversion_log, catalog_files, catalog_series, source_checks,
         failed_outputs, superseded, run_log, run_config, reports, report_table."""
         work = self._work_dir(config_file)
-        running = next((j for j in self._jobs_on(work) if j["state"] == RUNNING and j["kind"] in PIPELINE_KINDS), None)
+        running = next((j for j in self._jobs_on(work) if j["kind"] in PIPELINE_KINDS and self._at_work(j)), None)
         out = self._read(config_file, work, what, name, max(int(offset), 0), min(max(int(limit), 1), MAX_ROWS), full)
         if running:
             out["running_job"] = {"job_id": running["job_id"], "note": (

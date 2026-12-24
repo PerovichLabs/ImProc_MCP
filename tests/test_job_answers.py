@@ -226,7 +226,8 @@ def test_missing_pixel_files_are_named_although_the_exit_code_is_0(site):
     run = site.api.convert(site.config, wait_seconds=WAIT)
     assert run["exit_code"] == 0 and run["series"]["to_convert"] == 1
     named = run["source_files_without_pixel_data"]
-    assert named["source_files"][0]["path"].endswith("b.fake") and "does NOT say so" in named["meaning"]
+    assert named["source_files"][0]["path"].endswith("b.fake") and "does NOT count them" in named["meaning"]
+    assert run["plain_success"] is False and "(see source_files_without_pixel_data)" in run["exit_code_meaning"]
     assert "source_files_without_pixel_data" in site.api.read_records(site.config)
 
 
@@ -303,6 +304,8 @@ def test_a_job_that_does_not_report_and_still_runs(site, monkeypatch):
     lost = site.api.job_status(run["job_id"])
     assert lost["state"] == "lost" and lost["ok"] is False and lost["command_still_runs"] is True
     assert "still runs" in lost["exit_code_meaning"] and "run it again" not in lost["exit_code_meaning"]
+    assert site.api.list_jobs()["jobs"][0]["command_still_runs"] is True
+    assert site.api.read_records(site.config, "catalog_files")["running_job"]["job_id"] == run["job_id"]
     with pytest.raises(Refused, match="still going on"):
         site.api.convert(site.config, wait_seconds=0)
     assert site.api.cancel_job(run["job_id"])["state"] == "cancelled"

@@ -28,7 +28,7 @@ def main():
                     bad += json.load(fh2)["status"] != "ok"
             except OSError:
                 bad += 1
-    print(f"QA: {bad} series not converted")
+    print(f"qa_full_run: {bad} series not converted")
     return 1 if bad else 0
 
 

@@ -204,7 +204,7 @@ class JobStore:
             end = _record(exit_file)
             job.update(state=CANCELLED if end.get("cancelled") else FINISHED, exit_code=end.get("exit_code"),
                        ended_utc=end.get("ended_utc"))
-            for key in ("error", "heartbeat_problems", "tables_after", "run_log_end"):
+            for key in ("error", "heartbeat_problems", "tables_after", "run_log_end", "run_log_mark"):
                 if end.get(key) or end.get(key) == 0:
                     job[key] = end[key]
             return job
