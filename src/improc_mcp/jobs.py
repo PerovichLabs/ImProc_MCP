@@ -10,15 +10,16 @@ import subprocess
 import sys
 import time
 
-from ._runjob import utc_now, write_json_atomic
+from ._runjob import in_rounds, open_to_read, utc_now, write_json_atomic
 
 JOB_ID = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
 HEARTBEAT_MAX_AGE = 30.0            # seconds without a heartbeat after which a job without exit.json is "lost"
 # seconds a started job may take to write its first heartbeat. The start itself can be slow: on Windows it goes
 # through PowerShell and the WMI service, and a virus scanner reads every program on its first run
 START_MAX_AGE = 300.0
-NOT_YET_TEXT = ("the process that runs ImProc has not reported yet; if it does not within "
-                f"{int(START_MAX_AGE)} s of the start, the job is shown as lost")
+NOT_YET_TEXT = ("the process that runs ImProc has not reported yet: it is still starting, or it ended before its first "
+                f"report, which cannot be told apart now. If it does not report within {int(START_MAX_AGE)} s of the start, "
+                "the job is shown as lost")
 
 RUNNING, FINISHED, CANCELLED, LOST = "running", "finished", "cancelled", "lost"
 
@@ -33,11 +34,14 @@ class JobError(Exception):
     """A job cannot be started, or is not known."""
 
 
-def _record(path: str) -> dict:
-    """job.json or exit.json of a job."""
+def _record(path: str, wait: float | None = None) -> dict:
+    """job.json or exit.json of a job; `wait` as in _runjob.patiently."""
     try:
-        with open(path, encoding="utf8") as fh:
+        with open_to_read(path, encoding="utf8", wait=wait) as fh:
             found = json.load(fh)
+    except PermissionError as err:                  # it says how the job ended, so without it nothing can be said
+        raise JobError(f"the job record {path} cannot be opened at this moment ({err}): nothing can be said about this "
+                       "job until it can; ask again") from err
     except ValueError as err:                       # for example empty after a power cut
         raise JobError(f"the job record {path} is damaged ({err}): nothing is known about this job") from err
     if not isinstance(found, dict):
@@ -55,7 +59,7 @@ def read_tail(path: str, lines: int, start: int = 0, end: int | None = None, max
         size = min(size, end)
     start = min(max(start, 0), size)
     begin = max(start, size - max_bytes)
-    with open(path, "rb") as fh:
+    with open_to_read(path, "rb") as fh:
         fh.seek(begin)
         data = fh.read(size - begin)
     text = data.decode("utf8", errors="replace").splitlines()
@@ -193,15 +197,16 @@ class JobStore:
                                "error": "the job could not be started: " + "; ".join(problems)})
         return self.get(job_id)
 
-    def get(self, job_id: str) -> dict:
-        """The job with its state: running, finished (exit_code is ImProc's), cancelled or lost."""
+    def get(self, job_id: str, wait: float | None = None) -> dict:
+        """The job with its state: running, finished (exit_code is ImProc's), cancelled or lost. `wait`: how long a
+        record is asked for again that cannot be opened (see _runjob.patiently)."""
         folder = self.folder(job_id)
-        job = _record(os.path.join(folder, "job.json"))
+        job = _record(os.path.join(folder, "job.json"), wait)
         job.pop("env", None)
         job["console_file"] = os.path.join(folder, "console.txt")
         exit_file = os.path.join(folder, "exit.json")
         if os.path.isfile(exit_file):
-            end = _record(exit_file)
+            end = _record(exit_file, wait)
             job.update(state=CANCELLED if end.get("cancelled") else FINISHED, exit_code=end.get("exit_code"),
                        ended_utc=end.get("ended_utc"))
             for key in ("error", "heartbeat_problems", "tables_after", "run_log_end", "run_log_mark"):
@@ -230,14 +235,14 @@ class JobStore:
     def list(self, damaged: list | None = None) -> list:
         """All jobs, newest first. One whose record cannot be read must not stop the work on all others: it is left
         out, and its id is added to `damaged`."""
+        names = [name for name in sorted(os.listdir(self.state_dir), reverse=True)
+                 if JOB_ID.match(name) and os.path.isfile(os.path.join(self.state_dir, name, "job.json"))]
         out = []
-        for name in sorted(os.listdir(self.state_dir), reverse=True):
-            if JOB_ID.match(name) and os.path.isfile(os.path.join(self.state_dir, name, "job.json")):
-                try:
-                    out.append(self.get(name))
-                except (JobError, OSError):
-                    if damaged is not None:
-                        damaged.append(name)
+        for name, job in in_rounds(lambda name: self.get(name, wait=0), names, (JobError, OSError)).items():
+            if isinstance(job, dict):
+                out.append(job)
+            elif damaged is not None:
+                damaged.append(name)
         return out
 
     def cancel(self, job_id: str) -> dict:
@@ -253,7 +258,7 @@ class JobStore:
         path = os.path.join(self.folder(job_id), "console.txt")
         if not os.path.isfile(path):
             return []
-        with open(path, encoding="utf8", errors="replace") as fh:
+        with open_to_read(path, encoding="utf8", errors="replace") as fh:
             return [line.rstrip() for line in fh if text in line]
 
     def console_tail(self, job_id: str, lines: int) -> list:

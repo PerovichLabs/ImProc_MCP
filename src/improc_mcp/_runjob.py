@@ -28,11 +28,68 @@ import sys
 import time
 
 
+REFUSED_FOR = 2.0            # seconds for which a file that Windows refuses is asked for again
+
+
+def patiently(action, wait: float | None = None):
+    """What action() gives. Windows refuses a file (PermissionError) for the instant in which another process gives it
+    its name or removes it, and for as long as one, for example a virus scanner, has it for itself: tried again for
+    `wait` seconds (None: REFUSED_FOR; 0: tried once), then the refusal is passed on."""
+    end = time.monotonic() + (REFUSED_FOR if wait is None else wait)
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+        time.sleep(0.02)
+
+
+def in_rounds(read, keys, errors: tuple) -> dict:
+    """{key: read(key), or the error of the kinds `errors` that it ended with}. Those that were refused (see `patiently`;
+    read() must not wait itself) are read again together for REFUSED_FOR seconds in all, so that many files that stay
+    closed do not take that time each, nor one of them the time of the others."""
+    out, left, end = {}, list(keys), None
+    while True:
+        for key in left:
+            try:
+                out[key] = read(key)
+            except errors as err:
+                out[key] = err
+        left = [key for key in left if isinstance(out[key], PermissionError)
+                or isinstance(out[key], Exception) and isinstance(out[key].__cause__, PermissionError)]
+        end = end or time.monotonic() + REFUSED_FOR            # the first round can take longer: thousands of records
+        if not left or time.monotonic() >= end:
+            return out
+        time.sleep(0.05)
+
+
+def _open_and_share(path: str, flags: int) -> int:
+    """Windows: open a file for reading and let other processes rename, replace or remove it meanwhile. The open() of
+    Python does not: it is refused in the instant in which a file gets its name (os.replace holds the file for that),
+    and as long as it has a file open, ImProc could not move that file aside."""
+    import _winapi
+    import msvcrt
+    read, write, delete = 1, 2, 4                                              # FILE_SHARE_...
+    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, read | write | delete, _winapi.NULL,
+                                _winapi.OPEN_EXISTING, 0, _winapi.NULL)
+    return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+
+
+_opener = _open_and_share if os.name == "nt" else None
+
+
+def open_to_read(path: str, mode: str = "r", wait: float | None = None, **kwargs):
+    """open() for a file that another process may be writing, renaming or reading at this moment; `wait` as in
+    `patiently`. Every file of a job or of ImProc is read through this."""
+    return patiently(lambda: open(path, mode, opener=_opener, **kwargs), wait)
+
+
 def write_json_atomic(path: str, obj) -> None:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf8") as fh:
         json.dump(obj, fh, indent=1)
-    os.replace(tmp, path)
+    patiently(lambda: os.replace(tmp, path))
 
 
 LOCK_NAME = ".improc_mcp_job.lock.tmp"     # a name ImProc leaves out of its run manifests (.<name>.tmp)
@@ -41,7 +98,7 @@ _LOCK_BYTE = 1 << 30                       # Windows locks one byte far behind t
 
 def take_lock(path: str):
     """Open `path` and lock it without waiting. The open file, or None if another process holds the lock."""
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    fd = patiently(lambda: os.open(path, os.O_RDWR | os.O_CREAT, 0o644))     # refused while the last holder removes it
     try:
         if os.name == "nt":
             import msvcrt
@@ -72,7 +129,7 @@ def close_lock(fd) -> None:
 def lock_text(path: str) -> str:
     """What the holder of the lock wrote about itself, in one line."""
     try:
-        with open(path, "rb") as fh:
+        with open_to_read(path, "rb") as fh:
             return "; ".join(fh.read(1000).decode("utf8", errors="replace").strip().splitlines())
     except OSError:
         return ""
@@ -87,12 +144,15 @@ def release_lock(fd, path: str) -> None:
 
 
 def write_exit(folder: str, record: dict) -> None:
-    for _ in range(30):                    # the last thing known about the job: worth trying for a while
+    end = time.monotonic() + 30            # the last thing known about the job: worth trying for a while
+    while True:
         try:
             write_json_atomic(os.path.join(folder, "exit.json"), record)
             return
         except OSError:
-            time.sleep(1.0)
+            if time.monotonic() >= end:
+                return
+        time.sleep(1.0)
 
 
 # The tables in work_dir that a run replaces: the catalogue step the first three, the convert step the last one.
@@ -115,7 +175,7 @@ def table_stamps(work_dir: str) -> dict:
 
 def log_mark(path: str, end: int) -> str:
     """A mark of the text just before byte `end` of a log, to see later whether it is still the same log."""
-    with open(path, "rb") as fh:
+    with open_to_read(path, "rb") as fh:
         fh.seek(max(0, end - 200))
         return hashlib.sha256(fh.read(end - max(0, end - 200))).hexdigest()[:16]
 
@@ -165,8 +225,13 @@ def main(argv=None) -> int:
     folder = argv[0]
     if len(argv) == 2 and sys.stdin.readline().strip() != "go":
         return 0
-    with open(os.path.join(folder, "job.json"), encoding="utf8") as fh:
-        job = json.load(fh)
+    try:
+        with open_to_read(os.path.join(folder, "job.json"), encoding="utf8") as fh:
+            job = json.load(fh)
+    except PermissionError as err:                 # said at once: without a report the job would look like a slow start
+        write_exit(folder, {"exit_code": None, "ended_utc": utc_now(), "cancelled": False,
+                            "error": f"nothing was run: the job record could not be opened: {err}"})
+        return 2
     env = dict(os.environ)
     env.update(job.get("env") or {})
     heartbeat, cancel = os.path.join(folder, "heartbeat"), os.path.join(folder, "cancel")

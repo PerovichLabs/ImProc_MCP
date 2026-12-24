@@ -12,6 +12,8 @@ import time
 
 import yaml
 
+from ._runjob import in_rounds, open_to_read
+
 VERIFIED = "ok"                      # the only status of conversion.json that means converted and verified
 NO_RECORD = "NO_RECORD"              # no conversion.json: the series was not converted (or the record is gone)
 UNREADABLE = "RECORD_UNREADABLE"
@@ -36,6 +38,9 @@ MEANINGS = {
                    "has not passed: the series has no verified OME-TIFF now. The earlier file is kept where "
                    "output_moved_to says; without output_moved_to it could not be moved and is still under its name "
                    "(see reason): it must not be used",
+    UNREADABLE: "there is a conversion record of this series, but it could not be read (see record_error): the series is not "
+                "counted as verified, and nothing is known about it from here. Ask again: another program, for example a "
+                "virus scanner, can have the file for itself for a while",
     OTHER_SOURCE: "the record under this output name is the conversion of another source file or series (see "
                   "record_source and record_series): this series has not been converted. The next run that selects "
                   "it converts it; ImProc then moves the other output to _superseded",
@@ -106,7 +111,7 @@ class RecordError(Exception):
 
 def load_config(path: str) -> dict:
     try:
-        with open(path, encoding="utf8") as fh:
+        with open_to_read(path, encoding="utf8") as fh:
             cfg = yaml.safe_load(fh)
     except (OSError, ValueError, yaml.YAMLError) as err:       # ValueError: no text, or a date that does not exist
         raise RecordError(f"configuration {path} cannot be read: {err}") from err
@@ -225,7 +230,7 @@ def settled_text(path: str, wait: float = 1.5) -> str:
     while True:
         before = os.stat(path)
         first = first or (before.st_mtime_ns, before.st_size)
-        with open(path, "rb") as fh:
+        with open_to_read(path, "rb") as fh:
             data = fh.read()
         after = os.stat(path)
         settled = ((before.st_mtime_ns, before.st_size) == (after.st_mtime_ns, after.st_size)
@@ -263,12 +268,13 @@ def read_table(path: str, offset: int = 0, limit: int = 50) -> dict:
                total)
 
 
-def read_json(path: str):
+def read_json(path: str, wait: float | None = None):
+    """The content of a JSON file; `wait` as in _runjob.patiently."""
     if not os.path.isfile(path):
-        raise RecordError(f"{path} does not exist")
+        raise RecordError(f"{path} does not exist") from FileNotFoundError(path)
     try:
-        with open(path, "rb") as fh:             # closed again before it is parsed: on Windows a file that is
-            data = fh.read()                     # open cannot be renamed, and ImProc renames its records
+        with open_to_read(path, "rb", wait=wait) as fh:        # closed again before it is parsed: ImProc replaces its
+            data = fh.read()                                   # records, which Windows can refuse while one is open
         return json.loads(data.decode("utf8"))
     except (OSError, ValueError) as err:
         raise RecordError(f"{path} cannot be read: {err}") from err
@@ -309,14 +315,14 @@ _READ_MAX = 200_000
 
 
 def _record(path: str) -> tuple:
-    """(entry, what the record says about its source) of one conversion record."""
+    """(entry, what the record says about its source) of one conversion record. Tried once: series_status asks again."""
     st = os.stat(path)
     key, known = (st.st_mtime_ns, st.st_size), _READ.get(path)
     if known and known[0] == key:
         return known[1], known[2]
-    rec = read_json(path)
+    rec = read_json(path, wait=0)
     if not isinstance(rec, dict):
-        return {"status": UNREADABLE}, {}
+        return {"status": UNREADABLE, "record_error": "it does not hold what ImProc writes"}, {}
     entry = {"status": str(rec.get("status"))}
     for name in ("reason", "error", "converted_utc", "failed_utc", "output_moved_to", "output_set_aside",
                  "output_not_moved"):
@@ -346,25 +352,27 @@ def series_status(work_dir: str, roots) -> list:
     # a record of ImProc 1.3.0 or earlier has no source_check: the last check of the file then counts, as in ImProc's
     # own report (lmproc/report.py)
     checks = {r.get("path"): r for r in table_rows(os.path.join(work_dir, "source_checks.csv"))}
+    rows = [row for row in table_rows(table) if row.get("action") == "convert"]
+    paths = [path for path in map(record_path, rows) if path and os.path.isabs(path) and roots.contains(path)]
+    read = in_rounds(_record, paths, (RecordError, OSError))
     out = []
-    for row in table_rows(table):
-        if row.get("action") != "convert":
-            continue
+    for row in rows:
         entry = {"out_base": row.get("out_base"), "source": row.get("path"), "series": row.get("series"),
                  "out_folder": row.get("out_folder"), "ome_tiff": row.get("out_tif")}
         path = record_path(row)
         entry["record"] = path
-        if path is None or not os.path.isabs(path) or not roots.contains(path):
+        if path not in read:
             entry["status"] = OUTSIDE if path else NO_RECORD
+        elif isinstance(read[path], Exception):
+            err = read[path]
+            entry["status"] = NO_RECORD            # not there, or moved aside between two looks at it
+            if not any(isinstance(e, (FileNotFoundError, NotADirectoryError)) for e in (err, err.__cause__)):
+                entry.update(status=UNREADABLE, record_error=str(err)[:500])
         else:
-            try:
-                found, origin = _record(path)
-                entry.update(found)
-                if entry["status"] == VERIFIED and not of_this_series(origin, row):
-                    entry.update(status=OTHER_SOURCE, record_source=origin["source"],
-                                 record_series=origin["source_series"])
-            except (RecordError, OSError):       # not there, or moved aside between two looks at it
-                entry["status"] = UNREADABLE if os.path.isfile(path) else NO_RECORD
+            found, origin = read[path]
+            entry.update(found)
+            if entry["status"] == VERIFIED and not of_this_series(origin, row):
+                entry.update(status=OTHER_SOURCE, record_source=origin["source"], record_series=origin["source_series"])
         entry["verified"] = entry["status"] == VERIFIED
         if entry["verified"]:
             entry["ome_tiff"] = row.get("out_tif")       # the record names the place before the outputs were moved

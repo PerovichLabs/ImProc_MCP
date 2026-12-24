@@ -23,7 +23,8 @@ import time
 import yaml
 
 from . import IMPROC_VERSION, __version__, records
-from ._runjob import LOCK_NAME, close_lock, lock_text, log_mark, table_stamps, take_lock
+from ._runjob import (LOCK_NAME, close_lock, lock_text, log_mark, open_to_read, patiently, table_stamps,
+                      take_lock)
 from .jobs import CANCELLED, FINISHED, LOST, RUNNING, JobError, JobStore, read_tail
 from .roots import OutsideRoots, Roots
 
@@ -278,7 +279,8 @@ class Api:
         forced = "--force" in (job.get("command") or [])
         out["ok"] = state == FINISHED and code == 0
         if state == RUNNING:
-            out["exit_code_meaning"] = "still running: no result yet"
+            out["exit_code_meaning"] = ("no result yet: the job has not reported (see note)" if job.get("note") else
+                                        "still running: no result yet")
         elif state == FINISHED:
             out["exit_code_meaning"] = meaning(kind, code) if code is not None else job.get("error", "")
         elif state == CANCELLED:
@@ -475,8 +477,10 @@ class Api:
             if "to_look_at" in check and out["ok"] and not stale:
                 out["exit_code_meaning"] += (". NOT A PLAIN SUCCESS: " + check["to_look_at"]["meaning"]
                                              + " (see source_check.to_look_at)")
-            # of the job, not of a later one: null = not known any more
-            out["plain_success"] = None if out["ok"] and stale else out["ok"] and not check
+            # of the job, not of a later one: null = not known any more, or not known while a record cannot be read (it can
+            # hold any status, also a mark of the source file)
+            unread = any(e["status"] == records.UNREADABLE for e in counted)
+            out["plain_success"] = None if out["ok"] and (stale or unread and not check) else out["ok"] and not check
 
         try:
             found = records.not_taken_in(work, own)
@@ -585,7 +589,7 @@ class Api:
             self._remove_unfilled(path)          # it would be in the way of the next attempt
             raise Refused(f"ImProc did not write the template (exit code {run.returncode}): "
                           f"{(run.stderr or run.stdout).strip()[-2000:]}")
-        with open(path, encoding="utf8") as fh:
+        with open_to_read(path, encoding="utf8") as fh:
             text = fh.read()
         try:
             for key, pattern in PLACEHOLDERS:
@@ -603,11 +607,11 @@ class Api:
             for key in ("output_root", "work_dir", "config_dir", "timezone", "sources"):
                 if cfg.get(key) != values[key]:
                     raise Refused(f"{key} did not read back as written; nothing was written")
+            with patiently(lambda: open(path, "w", encoding="utf8", newline="")) as fh:
+                fh.write(text)
         except Exception:
             os.remove(path)
             raise
-        with open(path, "w", encoding="utf8", newline="") as fh:
-            fh.write(text)
         return {"ok": True, "config_file": path, **values,
                 "note": "every other setting is ImProc's default from its template; read the file before a run. "
                         "ImProc itself checks the configuration when it starts and refuses with exit code 2."}
@@ -616,7 +620,7 @@ class Api:
     def _remove_unfilled(path: str) -> None:
         """Remove a template that ImProc wrote just now and that has not been filled in; nothing else."""
         try:
-            with open(path, encoding="utf8") as fh:
+            with open_to_read(path, encoding="utf8") as fh:
                 unfilled = all(len(pattern.findall(text)) == 1 for text in [fh.read()] for _, pattern in PLACEHOLDERS)
             if unfilled:
                 os.remove(path)
@@ -895,7 +899,7 @@ class Api:
             if not os.path.isfile(path):
                 raise records.RecordError(f"{path} does not exist")
             if name:
-                with open(path, encoding="utf8", errors="replace") as fh:
+                with open_to_read(path, encoding="utf8", errors="replace") as fh:
                     lines = [line.rstrip("\n") for line in fh if name in line]
                 return records.fit({"file": path, "lines_with": name, "lines_total": len(lines), "offset": offset,
                                     "lines": lines[offset:offset + limit]}, "lines", len(lines))
@@ -909,7 +913,7 @@ class Api:
             path = os.path.join(work, "run_config.used.yaml")
             if not os.path.isfile(path):
                 raise records.RecordError(f"{path} does not exist")
-            with open(path, encoding="utf8") as fh:
+            with open_to_read(path, encoding="utf8") as fh:
                 text = fh.read()
             out = {"file": path, "text": text[:records.MAX_ANSWER_CHARS]}
             if len(text) > records.MAX_ANSWER_CHARS:

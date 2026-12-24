@@ -250,7 +250,9 @@ with `improc_job_status` or `improc_job_result`.
 - States: `running`, `finished` (with ImProc's exit code), `cancelled`, `lost` (ended without an exit code, for
   example because the computer was shut down; treat it as failed). A job is `lost` when the process that
   watches its command has not reported for 30 s, or has not reported at all 300 s after the start (a first
-  start on Windows can take a minute). If the lock shows that the command still runs, the answer (also of
+  start on Windows can take a minute). Before its first report a job is shown as `running` with a `note` that says so: a
+  job that ended in that time, for example one with `start.method` `child` whose client was closed at once, cannot be told
+  from a slow start until the 300 s are over. If the lock shows that the command still runs, the answer (also of
   `improc_list_jobs`) has `command_still_runs: true`, and `improc_cancel_job` can still stop it.
 - A run that is started again skips the series ImProc already verified, as ImProc does. After a run with `force` that
   was stopped, only another run with `force` replaces the series it did not reach: they still have their earlier,
@@ -275,6 +277,9 @@ The answer about a catalogue or conversion counts the series by the status of th
 - `NO_RECORD` is the status of a series that no run has selected yet, or whose conversion ended with an error for which
   ImProc writes no record (for example a full disk). The error is in `run.log`: `what=run_log` with `name=ERROR`.
 - `improc_read_records` always counts every record. While a job runs, its answer names it under `running_job`.
+- `RECORD_UNREADABLE` is the status this server gives when the record of a series is there and could not be read; the
+  series is not counted as verified, and `record_error` says why. On Windows another program, for example a virus scanner,
+  can have a file for itself for a moment. The server asks again for 2 s before it says so; ask once more later.
 - `RECORD_OF_ANOTHER_SOURCE` is the status this server gives when the record under the name of an output belongs to
   another source file or series: this series is not converted, although a verified OME-TIFF has its name.
 
@@ -311,7 +316,8 @@ that neither case is read as something else:
   and the table itself with `what=source_checks`.
 
 `plain_success` is true only for exit code 0 with no incomplete and no marked source file, and when the catalogue step of
-this run left out no image of the kinds that the next section marks with **0**. A run without that step
+this run left out no image of the kinds that the next section marks with **0**. It is `null` (not known) after a later
+run on the same `work_dir`, and when a conversion record could not be read (`RECORD_UNREADABLE`). A run without that step
 (`steps="convert"`) does not repeat what an earlier catalogue left out; `improc_read_records` (`what=overview`) names it.
 
 `improc_check_sources` knows the structure of some formats only. In `.oib`, `.oir`, `.oif` and `.ims` files, and in a
@@ -424,8 +430,8 @@ one small file of one vendor format on a hosted runner; it does not replace a te
 
 ### Tested and not tested
 
-Earlier states of the server's code were tested on Windows workstations, the last two of them at the commits below;
-every step passed both times.
+Earlier states of the server's code were tested on Windows workstations, the last three of them at the commits below;
+every step passed at the first two.
 [RELEASE_NOTES_0.1.0.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/RELEASE_NOTES_0.1.0.md) says what was
 run, and lists every later change to the server's code. A version is tagged only after its own commit has been tested
 on a workstation; the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) says what was run.
@@ -436,11 +442,14 @@ on a workstation; the page of the [release](https://github.com/PerovichLabs/ImPr
   two workstations: a job goes on after the client closes, a source file that is cut short is reported as
   incomplete and not as a crash, "ends in zeros" is not shown as a plain success, and replaced sources and
   superseded files are reported.
+- `075df14d6c9f32554c2c1b9bb518492d9af72bb5820d12ee4e9a1414b37835c5`, with ImProc 1.3.1 from PyPI and real public
+  vendor files: every step with them gave the values that were expected, also a conversion through a junction and a
+  `.vsi` whose `.ets` file was cut short. The server's own tests found one fault: now and then a question in the instant
+  in which a job ended was answered with an error instead of the result.
 
-Later changes: the counts of a job and of earlier and later runs, the files and images that the catalogue leaves out, the
-meanings of the exit codes, the length of answers, titles and hints on every tool, the refusal to run anything without
-ImProc, and jobs that do not report.
-They were tested against the tests' stand-in for ImProc, and in part on Linux with the real ImProc 1.3.1.
+Later changes: how the server opens files that Windows refuses for an instant (the fault above, and the same pattern for
+ImProc's records), and what it says about a record that it cannot open and a job that has not reported yet. They were
+tested against the tests' stand-in for ImProc, on Linux and Windows.
 
 With Claude Code 2.1.357 on Linux, conversions, a cut source file, a file that ends in zeros and a folder outside the
 roots were tried with two models; each time the model reported what the server had answered.
@@ -451,16 +460,13 @@ Not tested, unless the page of the release says otherwise:
 - a drive letter that was mapped in another logon session than the one the server runs in;
 - a symbolic link that leads out of the root, on Windows (the test is skipped where the user has no right to
   make symbolic links; a junction that leads out is tested and refused);
-- a `.vsi` file whose `.ets` pixel file is cut short, through the server (ImProc's catalogue calls such a file
-  "unreadable");
-- Windows where WMI process creation is forbidden by policy;
+- Windows where WMI process creation is forbidden by policy (it was simulated on a workstation: the job then ends with the
+  client, and its answer says so);
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
-- ImProc installed from PyPI, on Windows (on Linux the ten tests with the real ImProc passed with it; continuous
-  integration tests the same code installed from a wheel, see [Tests](#tests));
 - macOS;
 - real `.ims` and `.oif` files through the server;
 - the steps `render` and `analyse` and `improc_qa` after them, beyond one small file on Linux;
-- a conversion through a junction, or from a configuration that holds paths in the `\\?\` form.
+- a conversion from a configuration that holds paths in the `\\?\` form.
 
 ## Citation
 

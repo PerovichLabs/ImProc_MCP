@@ -39,7 +39,7 @@ does not provide them.
 ## Tested
 
 Points 1 and 2 ran on hosted continuous integration runners, Linux and
-Windows; points 3 and 4 on a Windows workstation.
+Windows; points 3 to 5 on Windows workstations.
 
 The tested commit of the server's code is
 `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`
@@ -50,7 +50,7 @@ Changes to the server's code after that commit, all for ImProc 1.3.1. They were
 tested at commit
 `38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800` on two
 Windows workstations with the Python code of ImProc 1.3.1 (every step
-passed), except those under "After 38e30f01" below:
+passed), except those under "After 38e30f01" and "After 075df14d" below:
 
 - `__init__.py`: the server is for ImProc 1.3.1. `improc_environment` reports
   another version as a problem; the server does not refuse it.
@@ -69,8 +69,30 @@ passed), except those under "After 38e30f01" below:
   (`python -m lmproc.tools.check_sources <paths> [--counts]`, reads only).
 - `server.py`: the tool descriptions and the instructions say the above.
 
+After 075df14d, the state that point 5 tested (tested against the tests'
+stand-in for ImProc, on hosted runners with Linux and Windows):
+
+- Windows does not open a file for the instant in which another process gives
+  it its name, or for as long as a program such as a virus scanner has it for
+  itself. A question about a job in the instant in which it ended was then
+  answered with an error (`PermissionError`) instead of the result, in 4 of
+  525 jobs of the server's tests (point 5). Every file of a job and of ImProc
+  is now opened in a way that a change of its name does not disturb, and asked
+  for again for 2 s when it is refused. In the same way ImProc can now move a
+  record aside while the server reads it, which Windows refused before.
+- A conversion record that stays closed gets the status `RECORD_UNREADABLE`
+  with the reason (`record_error`), is not counted as verified, and makes
+  `plain_success` `null`. A job whose own record stays closed gives an error
+  that says so, never a result. A record that was written between two looks at
+  it is no longer called unreadable.
+- A process that watches a job and cannot open the job's record says so at
+  once. Before, the job was shown as `running` for 300 s and then as `lost`.
+- A job without a first report is still shown as `running` for up to 300 s.
+  The note now says that it can also have ended before that report.
+
 After 38e30f01 (tested against the tests' stand-in for ImProc and, where it
-says "real", also on Linux with the real ImProc 1.3.1; not on a workstation):
+says "real", also on Linux with the real ImProc 1.3.1; on a workstation as
+point 5 says):
 
 Counts of a run (`api.py`, `records.py`, `_runjob.py`)
 
@@ -171,8 +193,7 @@ Jobs (`_runjob.py`, `jobs.py`, `api.py`)
   one second. One damaged job record no longer stops the work on the others.
 - `improc_new_config` refuses a time zone that ImProc's Python does not know,
   and leaves no unfilled template behind when it fails. On Windows it also
-  works for a path with letters outside the code page of the system (this
-  was not tried there).
+  works for a path with letters outside the code page of the system (point 5).
 
 Answers (`api.py`, `records.py`, `server.py`)
 
@@ -259,6 +280,27 @@ Tests
    The start time of up to 300 s (below) was part of this commit, but a
    start that slow did not occur on the workstation.
 
+5. A Windows workstation, at commit
+   `075df14d6c9f32554c2c1b9bb518492d9af72bb5820d12ee4e9a1414b37835c5`,
+   with ImProc 1.3.1 from PyPI and real public vendor files, through the MCP
+   Python SDK client. The answers were as expected:
+   - a run of 7 series went on after the client was closed (`start.method`
+     `wmi`) and all 7 were verified. The two images of the set without an
+     acquisition date were named, and `plain_success` was false;
+   - a source file that was cut short, one that ends in zeros, one that was
+     replaced since the last run, an output that did not pass, and a `.vsi`
+     whose `.ets` file was cut short;
+   - the state of a job during a forced second run, and of the job before it;
+   - a conversion through a junction, and folders named with letters outside
+     the code page of the system;
+   - WMI refused, simulated: the job was started as an ordinary child process,
+     the answer said so, and the job ended with the client. A new server
+     showed it as `running` until the 300 s were over, then as `lost`.
+
+   The server's own tests found the fault described under "After 075df14d":
+   132 passed and 14 skipped without the real ImProc; with it, two runs of
+   146 tests ended with 1 and with 3 failed tests, all with this error.
+
 ### Found by the run with the real ImProc and corrected
 
 - On Windows the first start of a job took about 30 s. The server showed a
@@ -284,16 +326,15 @@ Tests
   and, on Linux, Claude Code 2.1.357 and the MCP Inspector 2.20.0 were used;
   Claude Desktop, VS Code and Cursor were not run, and their configuration
   examples follow their documentation.
-- Windows systems where WMI process creation is forbidden by policy. If
-  neither the breakaway nor the WMI start works, the job is started as a
+- Windows systems where WMI process creation is forbidden by policy (only
+  simulated, point 5). If neither the breakaway nor the WMI start works, the job is started as a
   child, `job.json` says so, and the job ends when the client is closed.
 - Windows with `LongPathsEnabled` = 0: paths over 260 characters may fail
   without a clear reason. The `\\?\` prefix is removed by the server, so it
   does not help there.
 - A drive that was mapped in another session than the one the server runs
   in.
-- A conversion through a junction, or from a configuration that holds paths
-  in the `\\?\` form.
+- A conversion from a configuration that holds paths in the `\\?\` form.
 - Removable drives, as source, output or state folder.
 - Large files, files with many series, and long conversions (hours). The
   hosted runners read one Leica LIF file only.
@@ -303,8 +344,6 @@ Tests
   Linux with one small file (exit code 0 for both). The report step is
   tested against the stand-in only.
 - Real `.ims` and `.oif` files.
-- ImProc installed from PyPI (`requirements-improc.txt`), on Windows. On
-  Linux the ten tests with the real ImProc passed with it.
 - macOS.
 
 ## Known limits
