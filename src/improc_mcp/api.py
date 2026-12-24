@@ -92,9 +92,9 @@ READ_ERROR = ("not verified: the check stopped before its end (the last lines of
               "error), so the OME-TIFF was not shown to be equal to its source. An OME-TIFF that is damaged or cut short "
               "ends the check in this way; so can the source file, too little Java heap (jvm_heap) or an output folder "
               "that cannot be written. improc_verify_output compares the OME-TIFF with its manifest")
-NOT_LISTED = (". NOT CHECKED: {n} OME-TIFF(s) that no manifest in this folder lists (see ome_tiffs_not_checked): of a run that "
-              "was stopped before it wrote its manifest, or listed in the manifest of a folder above this one. This check says "
-              "nothing about them; improc_verify_series compares one of them with its source")
+NOT_LISTED = (". NOT CHECKED: {n} OME-TIFF(s) that no manifest in this folder lists (see ome_tiffs_not_checked), for example of a "
+              "run that was stopped before it wrote its manifest, of another program, or listed in the manifest of a folder above "
+              "this one. This check says nothing about them; improc_verify_series compares one of them with its source")
 CUT_LINE = "the source file is incomplete"        # in the line of the log about such a file, refused or converted all the same
 NO_LOG_LINES = ("no line of run.log is known to be of this job: the file cannot be read, it was removed or replaced since, or "
                 "the job wrote none. console_tail has the lines that the job printed")
@@ -299,7 +299,7 @@ class Api:
         if job.get("run_log"):
             begin, end = self._place_in_log(job)
             out["run_log_tail"] = read_tail(job["run_log"], tail_lines, start=begin or 0, end=end)
-            if begin is None or state == LOST and tail_lines > 0 and not out["run_log_tail"]:
+            if begin is None or (state != RUNNING and tail_lines > 0 and not out["run_log_tail"] and not ran_nothing(job)):
                 out["run_log_note"] = NO_LOG_LINES
         if kind in PIPELINE_KINDS and job.get("work_dir"):
             self._describe_run(job, out, forced)
@@ -464,9 +464,14 @@ class Api:
                                   or any("series not converted" in line for line in said)):
                     out["exit_code_meaning"] += (". SOURCE INCOMPLETE: " + check["incomplete"]["meaning"]
                                                  + " (see source_check.incomplete)")
-                elif not said and not any(e.get("source_check") == records.INCOMPLETE for e in mine):
-                    check["note"] = ("no line and no record of this job says that a source file is incomplete: the files under "
-                                     "incomplete were found so by an earlier run, whose rows and records ImProc keeps")
+                here = {e["source"] for e in mine if records.INCOMPLETE == e.get("source_check")
+                        or e["status"] == records.SOURCE_REFUSED}
+                earlier = [f["path"] for f in check["incomplete"]["source_files"]
+                           if f["path"] not in here and not any(f["path"] in line for line in said)]
+                if earlier:
+                    check["note"] = (f"no line and no record of this job says that {len(earlier)} of the files shown under "
+                                     f"incomplete is incomplete (the first: {earlier[0]}): an earlier run found them so, and "
+                                     "ImProc keeps its rows and records")
             if "to_look_at" in check and out["ok"] and not stale:
                 out["exit_code_meaning"] += (". NOT A PLAIN SUCCESS: " + check["to_look_at"]["meaning"]
                                              + " (see source_check.to_look_at)")

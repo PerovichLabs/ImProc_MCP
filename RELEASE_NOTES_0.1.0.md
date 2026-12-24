@@ -95,9 +95,10 @@ Counts of a run (`api.py`, `records.py`, `_runjob.py`)
   replaced since, `run_log_note` says so. A later job that ran nothing, for
   example for want of Java, does not count as a run.
 - An incomplete source file is named from the table of the last run and from
-  the conversion records, a newer record before the table. It is given as the
-  reason for exit code 1 only when a record or a line of this job says that it
-  refused the file.
+  the conversion records, a newer record before the table. `SOURCE
+  INCOMPLETE` stands in the meaning of exit code 1 only when a record or a
+  line of this job says that it refused a file; a note says which files only
+  an earlier run found incomplete.
 - A series without a record after a run can have failed with an error for
   which ImProc writes none (a full disk). The answer says so, and
   `improc_read_records` with `what=run_log` and `name=ERROR` gives the lines.

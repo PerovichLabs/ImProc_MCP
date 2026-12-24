@@ -168,6 +168,12 @@ def test_a_file_that_an_earlier_run_refused_is_not_the_reason_of_this_ones_exit_
     other = site.api.convert(site.config, match="b.fake", wait_seconds=WAIT)
     assert other["exit_code"] == 1 and "SOURCE INCOMPLETE" not in other["exit_code_meaning"]
     assert "earlier run" in other["source_check"]["note"] and other["plain_success"] is False
+    # of two such files, the one that this job refused is the reason and the other one is named in the note
+    site.source("b", ["s1"], check="incomplete")
+    both = site.api.convert(site.config, match="b.fake", wait_seconds=WAIT)
+    assert both["exit_code"] == 1 and "SOURCE INCOMPLETE" in both["exit_code_meaning"]
+    assert both["source_check"]["incomplete"]["source_files_total"] == 2
+    assert "1 of the files" in both["source_check"]["note"] and "a.fake" in both["source_check"]["note"]
     # its own refusal is told by the log alone when the series keep a verified output of before
     site.source("a", ["s1"])
     assert site.api.convert(site.config, match="a.fake", wait_seconds=WAIT)["ok"]
@@ -175,10 +181,11 @@ def test_a_file_that_an_earlier_run_refused_is_not_the_reason_of_this_ones_exit_
     site.source("a", ["s1"], check="incomplete")
     again = site.api.convert(site.config, match="a.fake", wait_seconds=WAIT)
     assert again["exit_code"] == 1 and "SOURCE INCOMPLETE" in again["exit_code_meaning"]
-    assert again["source_check"]["incomplete"]["series_refused_earlier_output_kept"] == 1
+    assert again["source_check"]["incomplete"]["series_with_a_verified_output"] == 1
     os.remove(os.path.join(site.work, "run.log"))                           # the console of the job says it too
     late = site.api.job_status(again["job_id"])
-    assert late["exit_code_meaning"] == again["exit_code_meaning"] and "note" not in late["source_check"]
+    assert late["exit_code_meaning"] == again["exit_code_meaning"]
+    assert late["source_check"]["note"] == again["source_check"]["note"] and "b.fake" in late["source_check"]["note"]
 
 
 def test_an_incomplete_file_that_is_converted_all_the_same_is_of_this_job(site):
@@ -270,6 +277,14 @@ def test_a_log_that_was_replaced_gives_no_lines_of_another_run(site):
     assert site.api.convert(site.config, wait_seconds=WAIT)["run_log_tail"]
     old = site.api.job_status(first["job_id"])
     assert old["run_log_tail"] == [] and "replaced since" in old["run_log_note"] and old["console_tail"]
+    end = os.path.join(site.state, first["job_id"], "exit.json")            # it was removed while the job was running
+    with open(end, encoding="utf8") as fh:
+        record = json.load(fh)
+    del record["run_log_mark"]
+    with open(end, "w", encoding="utf8") as fh:
+        json.dump({**record, "run_log_end": 0}, fh)
+    old = site.api.job_status(first["job_id"])
+    assert old["run_log_tail"] == [] and "replaced since" in old["run_log_note"]
 
 
 def test_the_end_of_the_log_is_not_known_while_the_drive_is_away(tmp_path):

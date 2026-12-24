@@ -163,7 +163,7 @@ def test_a_refused_file_whose_series_keep_an_earlier_output(site):
     with open(table, "w", encoding="utf8") as fh:
         fh.write(text.replace("complete", "incomplete"))
     cut = site.api.read_records(site.config)["source_check"]["incomplete"]
-    assert cut["series_refused"] == 0 and cut["series_refused_earlier_output_kept"] == 2
+    assert cut["series_refused"] == 0 and cut["series_with_a_verified_output"] == 2
 
 
 def test_names_that_begin_with_a_space_are_the_same_file():

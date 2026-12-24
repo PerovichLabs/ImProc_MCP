@@ -287,7 +287,7 @@ Passed through from ImProc, with the meaning as text in `exit_code_meaning`.
 
 | Command | 0 | 1 | 2 |
 |---|---|---|---|
-| catalogue, conversion | every requested step ran, no item failed | an item failed, the sources hold no image series, no series was selected, or the run stopped with an error | wrong command line or configuration, or the run could not start (for example no Java or Bio-Formats) |
+| catalogue, conversion | every requested step ran, no item failed | an item failed, the catalogue found no image series, no series was selected, or the run stopped with an error | wrong command line or configuration, or the run could not start (for example no Java or Bio-Formats) |
 | `improc_check_sources` | no file was found incomplete (marked files, and files counted as `not checked`, do not change the code) | a file is incomplete or not readable, a folder could not be listed, or no vendor file was found | nothing was checked |
 | `improc_verify_output` | every listed data file matches and none is missing (a changed run record, such as a `conversion.json` or a log, is only named in the console lines; an OME-TIFF that no manifest lists is named in the answer, see below) | a data file differs or a file is missing (for a replaced file the line says where it was moved to) | nothing was checked, or the check ended early at a manifest or file that cannot be read |
 | `improc_verify_series` | verified | not verified: the pixels, or only metadata such as channel names (the lines `FAIL` say which), or the OME-TIFF could not be read to its end | nothing was verified, for example because a file cannot be read (also an OME-TIFF that is cut very short) |
@@ -334,8 +334,8 @@ These are in no count of series, so the answer of the job and `improc_read_recor
 | `source_files_without_image_series` | The file holds no image, for example an empty LAS X project. | 0 |
 
 The exit code is the one that these alone give beside other images. When the sources hold nothing else to convert,
-`improc_convert` ends with exit code 1, because no series was selected. `improc_catalog` does so when no file holds an
-image series that ImProc can read.
+`improc_convert` ends with exit code 1, because no series was selected. `improc_catalog` does so when no series
+is left for its table: no file holds an image series that ImProc can read, or all were taken for thumbnails.
 
 Outputs that did not pass are in `tif/_failed/` and files that a later run replaced are in folders
 `_superseded`. `improc_read_records` lists them with `what=failed_outputs` and `what=superseded`; none of them

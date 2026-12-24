@@ -89,8 +89,8 @@ INCOMPLETE_TEXT = ("source files that the table source_checks.csv or a conversio
                    "file as a whole, unless the configuration says convert.on_incomplete_source: convert; this is "
                    "not a crash of the conversion. Copy the files again from where the "
                    "microscope saved them, unless that has been done since, then convert again. "
-                   "series_refused_earlier_output_kept, where given, = series of these files that have a verified "
-                   "output all the same: it was made from the file in another state, for example before it was cut short. "
+                   "series_with_a_verified_output, where given, = series of these files that have one all the same: it was "
+                   "made from the file in another state, or its record does not say whether the file was complete. "
                    "source_checks_csv, where given = what the table says of a file that a record names as incomplete: one "
                    "of the two is older")
 
@@ -543,7 +543,7 @@ def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = 
         kept = sum(1 for e in (entries if catalogued is None else catalogued) if e["verified"] and e["source"] in names
                    and (e.get("source_check") != INCOMPLETE or "source_check_from" in e))
         if kept:
-            out["incomplete"]["series_refused_earlier_output_kept"] = kept
+            out["incomplete"]["series_with_a_verified_output"] = kept
     marked = [e for e in entries if e.get("look_at")]
     seen = [r for r in files if r.get("outcome") != INCOMPLETE]
     counts = {}
