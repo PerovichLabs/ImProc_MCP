@@ -28,8 +28,9 @@ names ImProc 1.3.0 ran with the server as it was for ImProc 1.3.0.
   records (`run.log`, and `versions.git_commit` in each `conversion.json`).
   `git` must be on the `PATH` the server is started with.
 - `requirements-improc.txt` installs the same version from PyPI without a
-  clone. The records then hold the version but no commit (`git None`). The
-  tests run the same code installed from a wheel, not the file from PyPI.
+  clone. The records then hold the version but no commit (`git None`).
+  Continuous integration tests the same code installed from a wheel that is
+  built from the clone, not the file from PyPI.
 
 Java and Bio-Formats come from the environment file in both cases; pip alone
 does not provide them.
@@ -247,7 +248,8 @@ Tests
 - `improc_convert` with the render, analyse and report steps, `improc_qa`
   and `improc_list_jobs`, against the real ImProc (only against the
   stand-in).
-- ImProc installed from PyPI (`requirements-improc.txt`).
+- ImProc installed from PyPI (`requirements-improc.txt`), on Windows. On
+  Linux the ten tests with the real ImProc passed with it.
 - macOS.
 
 ## Known limits

@@ -395,7 +395,8 @@ Not tested, unless the page of the release says otherwise:
   "unreadable");
 - Windows where WMI process creation is forbidden by policy;
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
-- ImProc installed from PyPI (the same code installed from a wheel is tested, see [Tests](#tests));
+- ImProc installed from PyPI, on Windows (on Linux the ten tests with the real ImProc passed with it; continuous
+  integration tests the same code installed from a wheel, see [Tests](#tests));
 - macOS;
 - a conversion through a junction, or from a configuration that holds paths in the `\\?\` form.
 
