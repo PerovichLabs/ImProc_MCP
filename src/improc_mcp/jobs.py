@@ -6,7 +6,6 @@ import datetime as dt
 import json
 import os
 import re
-import secrets
 import subprocess
 import sys
 import time
@@ -25,24 +24,40 @@ RUNNING, FINISHED, CANCELLED, LOST = "running", "finished", "cancelled", "lost"
 
 LOST_TEXT = (f"The process that runs ImProc has not reported for more than {int(HEARTBEAT_MAX_AGE)} s and left no exit "
              "code: most likely it ended (the computer was shut down, or the process was stopped from outside). "
-             "Nothing is known about the result beyond ImProc's own records; treat the run as failed and run it again: "
-             "ImProc resumes and skips the series it had verified.")
+             "Nothing is known about the result beyond ImProc's own records")
+LOST_RUN = "; treat the run as failed and run it again: ImProc resumes and skips the series it had verified."
+LOST_CHECK = ". This is not a result: nothing is known about the files from this check; run it again."
 
 
 class JobError(Exception):
     """A job cannot be started, or is not known."""
 
 
-def read_tail(path: str, lines: int, start: int = 0, max_bytes: int = 400_000) -> list:
-    """The last `lines` lines of a text file, read from byte `start` on; [] if the file is absent."""
+def _record(path: str) -> dict:
+    """job.json or exit.json of a job."""
+    try:
+        with open(path, encoding="utf8") as fh:
+            found = json.load(fh)
+    except ValueError as err:                       # for example empty after a power cut
+        raise JobError(f"the job record {path} is damaged ({err}): nothing is known about this job") from err
+    if not isinstance(found, dict):
+        raise JobError(f"the job record {path} is damaged: nothing is known about this job")
+    return found
+
+
+def read_tail(path: str, lines: int, start: int = 0, end: int | None = None, max_bytes: int = 400_000) -> list:
+    """The last `lines` lines of a text file between the bytes `start` and `end` (None: to its end); [] if the file is
+    absent."""
     if lines <= 0 or not os.path.isfile(path):
         return []
     size = os.path.getsize(path)
+    if end is not None:
+        size = min(size, end)
     start = min(max(start, 0), size)
     begin = max(start, size - max_bytes)
     with open(path, "rb") as fh:
         fh.seek(begin)
-        data = fh.read()
+        data = fh.read(size - begin)
     text = data.decode("utf8", errors="replace").splitlines()
     if begin > start and text:
         text = text[1:]                              # the first line is cut
@@ -146,9 +161,15 @@ class JobStore:
 
     def start(self, kind: str, command: list, details: dict) -> dict:
         """Start `command` detached and return the job as `get` gives it."""
-        job_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
-        folder = os.path.join(self.state_dir, job_id)
-        os.makedirs(folder)
+        now = dt.datetime.now(dt.timezone.utc)
+        while True:             # the time with its microseconds: ids sort in the order in which the jobs were started
+            job_id = now.strftime("%Y%m%d-%H%M%S-") + f"{now.microsecond:06x}"
+            folder = os.path.join(self.state_dir, job_id)
+            try:
+                os.makedirs(folder)
+                break
+            except FileExistsError:
+                now += dt.timedelta(microseconds=1)
         job = {"job_id": job_id, "kind": kind, "command": [str(c) for c in command], "started_utc": utc_now(),
                "env": {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}, **details}
         # by file, not by -m: the runner needs nothing but the standard library, and no PYTHONPATH is set that
@@ -175,18 +196,16 @@ class JobStore:
     def get(self, job_id: str) -> dict:
         """The job with its state: running, finished (exit_code is ImProc's), cancelled or lost."""
         folder = self.folder(job_id)
-        with open(os.path.join(folder, "job.json"), encoding="utf8") as fh:
-            job = json.load(fh)
+        job = _record(os.path.join(folder, "job.json"))
         job.pop("env", None)
         job["console_file"] = os.path.join(folder, "console.txt")
         exit_file = os.path.join(folder, "exit.json")
         if os.path.isfile(exit_file):
-            with open(exit_file, encoding="utf8") as fh:
-                end = json.load(fh)
+            end = _record(exit_file)
             job.update(state=CANCELLED if end.get("cancelled") else FINISHED, exit_code=end.get("exit_code"),
                        ended_utc=end.get("ended_utc"))
-            for key in ("error", "heartbeat_problems", "tables_after"):
-                if end.get(key):
+            for key in ("error", "heartbeat_problems", "tables_after", "run_log_end"):
+                if end.get(key) or end.get(key) == 0:
                     job[key] = end[key]
             return job
         beat = os.path.join(folder, "heartbeat")
@@ -204,14 +223,21 @@ class JobStore:
         if alive:
             job.update(state=RUNNING, exit_code=None)
         else:
-            job.update(state=LOST, exit_code=None, error=LOST_TEXT)
+            job.update(state=LOST, exit_code=None,
+                       error=LOST_TEXT + (LOST_RUN if job.get("kind") in ("catalog", "convert") else LOST_CHECK))
         return job
 
-    def list(self) -> list:
+    def list(self, damaged: list | None = None) -> list:
+        """All jobs, newest first. One whose record cannot be read must not stop the work on all others: it is left
+        out, and its id is added to `damaged`."""
         out = []
         for name in sorted(os.listdir(self.state_dir), reverse=True):
             if JOB_ID.match(name) and os.path.isfile(os.path.join(self.state_dir, name, "job.json")):
-                out.append(self.get(name))
+                try:
+                    out.append(self.get(name))
+                except (JobError, OSError):
+                    if damaged is not None:
+                        damaged.append(name)
         return out
 
     def cancel(self, job_id: str) -> dict:

@@ -175,9 +175,12 @@ def test_failed_outputs_are_listed_and_not_counted(site):
     assert sorted(f["path"] for f in site.api.read_records(site.config, "failed_outputs")["files"]) == \
         sorted([failed, old])
 
-    # the manifests do not list a failed output: the check of the folder passes on what there is
+    # the manifest lists a failed output like the others: exit code 0 does not say that it is good, and it is missed
+    # when somebody has removed it
+    assert site.api.verify_output(site.out, wait_seconds=WAIT)["exit_code"] == 0
+    os.remove(failed)
     check = site.api.verify_output(site.out, wait_seconds=WAIT)
-    assert check["exit_code"] == 0 and "_failed" not in "\n".join(check["console_tail"])
+    assert check["exit_code"] == 1 and "_failed" in "\n".join(check["console_tail"])
 
 
 def test_replaced_output_is_in_superseded_and_verify_says_where(site):

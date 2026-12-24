@@ -8,7 +8,7 @@ Started by the server, detached from it, so that a conversion of several hours d
 closes the server. Reads <job folder>/job.json (keys: command, env, lock_file, work_dir), runs the command with its output
 in <job folder>/console.txt, rewrites <job folder>/heartbeat every second while the command runs, stops the
 command when <job folder>/cancel appears, and at the end writes <job folder>/exit.json (exit_code, ended_utc,
-cancelled, tables_after). The exit code is the one of the ImProc command, unchanged.
+cancelled, tables_after, run_log_end). The exit code is the one of the ImProc command, unchanged.
 
 lock_file: a file this process keeps locked (an operating-system lock, gone with the process) for as long as the
 command runs, so that no second command is started on the same work_dir. If it is locked already, nothing is run.
@@ -55,18 +55,31 @@ def take_lock(path: str):
     return fd
 
 
+def close_lock(fd) -> None:
+    """Give up a lock that take_lock has given. Closing the file would do; Windows can take a moment for that, so the
+    byte is unlocked first there. On POSIX it is not: the command shares the lock and may still need it."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, _LOCK_BYTE, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    os.close(fd)
+
+
 def lock_text(path: str) -> str:
-    """What the holder of the lock wrote about itself."""
+    """What the holder of the lock wrote about itself, in one line."""
     try:
         with open(path, "rb") as fh:
-            return fh.read(1000).decode("utf8", errors="replace").strip()
+            return "; ".join(fh.read(1000).decode("utf8", errors="replace").strip().splitlines())
     except OSError:
         return ""
 
 
 def release_lock(fd, path: str) -> None:
     try:
-        os.close(fd)                       # closing gives the lock up
+        close_lock(fd)
         os.remove(path)
     except OSError:
         pass                               # another run has taken it meanwhile, or the folder is gone
@@ -161,6 +174,11 @@ def main(argv=None) -> int:
             except OSError as err:
                 record["error"] = f"the command could not be started: {err}"
                 return 2
+            if lock is not None:                       # who has to stop ImProc by hand needs its own number
+                try:
+                    os.write(lock, f"ImProc runs as process {proc.pid}\n".encode("utf8"))
+                except OSError:
+                    pass
             problems = 0
             while True:
                 # neither a heartbeat that cannot be written nor a cancel file that cannot be looked at may
@@ -194,6 +212,9 @@ def main(argv=None) -> int:
         record["ended_utc"] = utc_now()
         if job.get("work_dir"):
             record["tables_after"] = table_stamps(job["work_dir"])       # while the lock still keeps others out
+        if job.get("run_log"):                     # a later run writes on from here; 0: this one wrote no log
+            log = job["run_log"]
+            record["run_log_end"] = os.path.getsize(log) if os.path.isfile(log) else 0
         write_exit(folder, record)
         if lock is not None:
             release_lock(lock, lock_file)

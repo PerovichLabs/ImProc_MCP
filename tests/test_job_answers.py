@@ -7,7 +7,6 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 import time
 
 import anyio
@@ -50,16 +49,18 @@ def next_second():
 def test_table_of_an_earlier_catalogue_is_not_this_jobs(site):
     site.source("a", ["s1"])
     cut(site)
-    site.configure(fake_catalog_sleep=3)
+    site.configure(fake_gate=site.gates("catalog", "series_0"))
     first = site.api.catalog(site.config, wait_seconds=WAIT)
     assert first["unreadable_source_files"]["source_files_total"] == 1
 
     os.remove(os.path.join(site.data, "cut.fake"))
+    site.gates(close=["catalog"])
     again = site.api.catalog(site.config, wait_seconds=0)
     assert again["state"] == "running" and "unreadable_source_files" not in again
     assert "earlier catalogue" in again["series"]["catalogue_note"]
     assert "unreadable_source_files" in site.api.read_records(site.config)         # the tables as they are now ...
     assert site.api.read_records(site.config)["running_job"]["job_id"] == again["job_id"]          # ... and why
+    site.gates("catalog")
     done = site.api.job_result(again["job_id"], wait_seconds=WAIT)
     assert done["ok"] and "UNREADABLE" not in done["exit_code_meaning"] and "catalogue_note" not in done["series"]
     assert "running_job" not in site.api.read_records(site.config)
@@ -88,33 +89,36 @@ def test_a_run_that_did_not_start_names_no_file(site, monkeypatch):
     assert "earlier catalogue" in run["series"]["catalogue_note"]
 
 
-def test_a_table_that_is_being_written_is_read_to_its_end(tmp_path):
+def test_a_table_that_is_being_written_is_read_to_its_end(tmp_path, monkeypatch):
     table = str(tmp_path / "catalog_files.csv")
     with open(table, "w", encoding="utf8") as fh:
         fh.write("path,file_class,reason\na.fake,raw,\nb.fa")
 
-    def finish():
-        time.sleep(0.5)
-        with open(table, "a", encoding="utf8") as fh:
-            fh.write("ke,unreadable,broken\n")
-    writer = threading.Thread(target=finish)
-    writer.start()
-    try:
-        assert [r["path"] for r in records.table_rows(table)] == ["a.fake", "b.fake"]
-    finally:
-        writer.join()
+    def finish(seconds):               # the writer goes on while the reader waits
+        if not table_is_whole:
+            table_is_whole.append(1)
+            with open(table, "a", encoding="utf8") as fh:
+                fh.write("ke,unreadable,broken\n")
+            os.utime(table, (1e9, 1e9))
+    table_is_whole = []
+    monkeypatch.setattr(records.time, "sleep", finish)
+    assert [r["path"] for r in records.table_rows(table)] == ["a.fake", "b.fake"]
 
 
 # ---------------------------------------------------------------- records of an earlier run, while a job runs
 def test_new_records_are_counted_apart_from_earlier_ones(site):
     site.source("a", ["s1", "s2", "s3"])
-    site.configure(fake_sleep=2)
+    site.configure(fake_gate=site.gates("catalog", "series_0", "series_1", "series_2"))
     assert site.api.convert(site.config, wait_seconds=WAIT)["ok"]
     next_second()
+    site.gates(close=["series_0", "series_1", "series_2"])
     again = site.api.convert(site.config, force=True, wait_seconds=0)
+    next_second()                      # a record of the second in which the job started counts as older
+    site.gates("series_0")
     part = seen(site, again, lambda d: d["series"]["verified_ok"] == 1)
     assert part["series"]["records_of_earlier_runs"] == {"ok": 2} and part["series"]["no_record_yet"] == 0
     assert "replaces" in part["series"]["note"] and part["series"]["failed_records_total"] == 0
+    site.gates("series_1", "series_2")
     done = site.api.job_result(again["job_id"], wait_seconds=WAIT)
     assert done["series"]["verified_ok"] == 3 and done["series"]["records_written_by_this_job"] == {"ok": 3}
 
@@ -142,13 +146,15 @@ def test_a_series_that_waits_for_its_new_conversion_is_no_failure(site):
 
 def test_a_source_that_was_copied_again_is_not_called_incomplete(site):
     site.source("a", ["s1", "s2"], check="incomplete")
-    site.configure(fake_sleep=2)
+    site.configure(fake_gate=site.gates("catalog", "series_0", "series_1"))
     assert site.api.convert(site.config, wait_seconds=WAIT)["series"]["refused_source_incomplete"] == 2
+    site.gates(close=["series_0", "series_1"])
     site.source("a", ["s1", "s2"])
     next_second()
     again = site.api.convert(site.config, wait_seconds=0)
     assert again["state"] == "running" and "source_check" not in again
     assert again["series"]["records_of_earlier_runs"] == {"REFUSED_INCOMPLETE_SOURCE": 2}
+    site.gates("series_0", "series_1")
     done = site.api.job_result(again["job_id"], wait_seconds=WAIT)
     assert done["ok"] and done["plain_success"] is True and "source_check" not in done
 

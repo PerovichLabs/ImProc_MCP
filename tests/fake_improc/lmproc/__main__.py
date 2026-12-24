@@ -1,20 +1,24 @@
 """Stand-in for `python -m lmproc`. A source file is <name>.fake, a JSON list of series; each series is
 {"name": ..., "behave": ...} where behave is absent (converted and verified), a failure status that the record
-then holds, "DUPLICATE" (the catalogue skips it), "ORPHAN" (an OME-TIFF is written and no record) or "CRASH"
+then holds, "DUPLICATE" (the catalogue skips it), "NODATE" (it has no acquisition date: held back by the catalogue
+unless undated.action is "convert"), "NO_RECORD" (its conversion ends with an error that stands in run.log only), "ORPHAN" (an OME-TIFF is written and no record) or "CRASH"
 (the process ends at this series with a code ImProc does not document) or "FAIL_ON_FORCE" (converted; with
 --force the earlier output is moved to _superseded and the new conversion does not pass) or "CHANGED" (an earlier
 output is not accepted as done: before the first series of the file is converted, the outputs of all of them are
 moved aside and records with FAILED_NOT_CONVERTED are written, which the new conversions then replace). The
-configuration keys fake_sleep and fake_catalog_sleep are the seconds that one series and the catalogue step take.
+configuration keys fake_sleep and fake_catalog_sleep are the seconds that one series and the catalogue step take, and
+fake_gate is a folder: the catalogue waits for a file "catalog" in it before it writes its tables, and the conversion for
+a file "series_<n>" before each series, so that a test does not depend on the speed of the computer.
 
 As in ImProc 1.3.1: a file <name>.fake.check holds the outcome of the check of the source file ("incomplete", "ends in
 zeros", "not closed"; absent = "complete"); an incomplete file is refused as a whole unless
-convert.on_incomplete_source is "convert"; failed outputs go to <out_folder>/_failed/, replaced files to _superseded/;
+convert.on_incomplete_source is "convert"; failed outputs go to <out_folder>/_failed/ and are listed in the manifest like
+all others, replaced files go to _superseded/;
 the convert step writes source_checks.csv at its end and keeps the rows of files it did not look at; a record holds
 the time at which the conversion of its series began. The catalogue step writes access_denied.csv first and
 catalog_series.csv last, and leaves the tables of an earlier run in place until then. A file that is no JSON cannot be
 opened (exit code 1), one with an empty list holds no image series, and one with a file <name>.fake.nopixels beside it
-has no pixel files (both: exit code 0)."""
+has no pixel files, one with <name>.fake.thumbnail is taken for a thumbnail (all three: exit code 0)."""
 import argparse
 import csv
 import datetime as dt
@@ -28,7 +32,7 @@ import yaml
 
 from . import bf
 
-COLUMNS = ["action", "path", "rel", "series", "out_base", "out_folder", "out_tif"]
+COLUMNS = ["action", "path", "rel", "series", "name", "out_base", "out_folder", "out_tif"]
 CHECK_COLUMNS = ["path", "series", "outcome", "reason", "missing_bytes", "zero_bytes_at_end", "warning"]
 REASONS = {"incomplete": "the file ends 4096 bytes before the end of its last block",
            "ends in zeros": "the last 4096 bytes of the file are zero",
@@ -61,8 +65,21 @@ def set_aside(path):
     folder = os.path.join(os.path.dirname(path), "_superseded")
     os.makedirs(folder, exist_ok=True)
     to = os.path.join(folder, f"{utc()}__{os.path.basename(path)}")
+    for _ in range(200):
+        try:
+            os.replace(path, to)
+            return to
+        except PermissionError:             # Windows: the server reads the file at this moment
+            time.sleep(0.02)
     os.replace(path, to)
     return to
+
+
+def gate(cfg, name):
+    """Wait for the file <fake_gate>/<name>, which the test makes when it has seen what it wanted to see."""
+    folder, end = cfg.get("fake_gate"), time.monotonic() + 120
+    while folder and not os.path.exists(os.path.join(folder, name)) and time.monotonic() < end:
+        time.sleep(0.05)
 
 
 def pixels(path, series):
@@ -94,12 +111,17 @@ def catalog(cfg, work):
     for src in denied:
         log(work, f"   denied: {src}")
     time.sleep(float(cfg.get("fake_catalog_sleep", 0)))
+    gate(cfg, "catalog")
+    undated = "convert" if (cfg.get("undated") or {}).get("action", "hold") == "convert" else "hold:NODATE"
     for src in cfg["sources"]:
         for folder, _, files in sorted(os.walk(src)):
             for name in sorted(f for f in files if f.endswith(".fake")):
                 path = os.path.join(folder, name)
                 if os.path.isfile(path + ".nopixels"):
                     found.append([path, "", "header_only", "no .ets pixel folder", ""])
+                    continue
+                if os.path.isfile(path + ".thumbnail"):
+                    found.append([path, "", "header_only", "; only cellSens thumbnail readable", ""])
                     continue
                 try:
                     with open(path, encoding="utf8") as fh:
@@ -116,8 +138,9 @@ def catalog(cfg, work):
                 session = os.path.join(cfg["output_root"], os.path.splitext(name)[0])
                 for i, series in enumerate(listed):
                     base = f"{os.path.splitext(name)[0]}_{series['name']}"
-                    action = "skip:duplicate-series" if series.get("behave") == "DUPLICATE" else "convert"
-                    rows.append({"action": action, "path": path, "rel": os.path.relpath(path, src), "series": i,
+                    action = {"DUPLICATE": "skip:duplicate-series", "NODATE": undated}.get(series.get("behave"),
+                                                                                           "convert")
+                    rows.append({"action": action, "path": path, "name": series["name"], "rel": os.path.relpath(path, src), "series": i,
                                  "out_base": base, "out_folder": os.path.join(session, "ome"),
                                  "out_tif": os.path.join(session, "ome", base + ".ome.tif")})
     with open(os.path.join(work, "catalog_files.csv"), "w", encoding="utf8", newline="") as fh:
@@ -211,9 +234,10 @@ def convert(cfg, work, args):
                     log(work, f"skip {row['out_base']}: verified before")
                     continue
         behave, converted_utc = behaviour(row), now()
-        if behave == "CHANGED":
+        if behave in ("CHANGED", "NODATE"):
             behave = None
         time.sleep(float(cfg.get("fake_sleep", 0)))
+        gate(cfg, f"series_{row['series']}")
         os.makedirs(row["out_folder"], exist_ok=True)
         os.makedirs(os.path.dirname(record), exist_ok=True)
         if check["outcome"] == "incomplete" and refuse:
@@ -238,6 +262,10 @@ def convert(cfg, work, args):
                 failed += 1
                 log(work, f"{row['out_base']}: FAILED_NOT_CONVERTED")
                 continue
+        if behave == "NO_RECORD":
+            log(work, f"ERROR {row['out_base']}: OSError(28, 'No space left on device')")
+            failed += 1
+            continue
         if behave == "CRASH":
             log(work, f"crash at {row['out_base']}")
             os._exit(7)
@@ -262,15 +290,13 @@ def convert(cfg, work, args):
             failed += 1
         with open(record, "w", encoding="utf8") as fh:
             json.dump(rec, fh)
-        if not behave:
-            manifest = os.path.join(session, "improc_manifest.json")
-            listed = {}
-            if os.path.isfile(manifest):
-                with open(manifest, encoding="utf8") as fh:
-                    listed = json.load(fh)["files"]
-            listed[os.path.relpath(out, session).replace(os.sep, "/")] = hashlib.sha256(data).hexdigest()
-            with open(manifest, "w", encoding="utf8") as fh:
-                json.dump({"files": listed}, fh)
+        manifest, listed = os.path.join(session, "improc_manifest.json"), {}
+        if os.path.isfile(manifest):
+            with open(manifest, encoding="utf8") as fh:
+                listed = json.load(fh)["files"]
+        listed[os.path.relpath(out, session).replace(os.sep, "/")] = hashlib.sha256(data).hexdigest()
+        with open(manifest, "w", encoding="utf8") as fh:
+            json.dump({"files": listed}, fh)
         log(work, f"{row['out_base']}: {rec['status']}")
     write_source_checks(work, rows, checks)
     for outcome, n in look.items():

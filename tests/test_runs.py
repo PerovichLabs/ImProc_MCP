@@ -217,7 +217,7 @@ def test_verify_output(site):
     with open(os.path.join(site.out, "a", "ome", "a_s2.ome.tif"), "ab") as fh:
         fh.write(b"x")
     bad = site.api.verify_output(site.out, wait_seconds=WAIT)
-    assert bad["exit_code"] == 1 and bad["ok"] is False and any("DIFFERS" in ln for ln in bad["console_tail"])
+    assert bad["exit_code"] == 1 and bad["ok"] is False and any("CHANGED" in ln for ln in bad["console_tail"])
     none = site.api.verify_output(site.data, wait_seconds=WAIT)
     assert none["exit_code"] == 2 and none["ok"] is False and "nothing was checked" in none["exit_code_meaning"]
 

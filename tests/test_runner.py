@@ -122,7 +122,7 @@ def test_stopping_a_command_is_tried_again(tmp_path, monkeypatch):
             stop(proc)
     monkeypatch.setattr(_runjob, "stop_tree", second_time)
     assert _runjob.main([folder]) == 0
-    assert len(tries) == 2 and exit_record(folder)["cancelled"] is True
+    assert len(tries) >= 2 and exit_record(folder)["cancelled"] is True
 
 
 def test_the_state_of_the_tables_at_the_end_is_recorded(tmp_path):

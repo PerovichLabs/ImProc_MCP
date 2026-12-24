@@ -146,8 +146,8 @@ jobs:
           "${py}" -c "import improc_mcp as m, sys; print(m.__file__); assert m.__file__.startswith(sys.prefix)"
           "${RUNNER_TEMP}/venv/bin/improc-mcp" --version
 
-      # The tests come from the clone (the source archive does not carry the stand-in); the code under test is the
-      # installed wheel, because src/ is not on the import path. pytest fails if it finds no tests.
+      # The tests come from the clone; the code under test is the installed wheel, because src/ is not on the import
+      # path. pytest fails if it finds no tests.
       - name: Stand-in tests against the installed wheel
         shell: bash
         run: |

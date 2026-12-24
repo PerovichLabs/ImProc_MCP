@@ -38,6 +38,16 @@ class Site:
         with open(os.path.join(self.data, name + ".fake"), "w", encoding="utf8") as fh:
             json.dump(listed, fh)
 
+    def gates(self, *names, close=()):
+        """Let the stand-in go on at these points (see gate in fake_improc/lmproc/__main__.py); `close`: wait there."""
+        folder = os.path.join(self.root, "gate")
+        os.makedirs(folder, exist_ok=True)
+        for name in names:
+            open(os.path.join(folder, name), "w").close()
+        for name in close:
+            os.remove(os.path.join(folder, name))
+        return folder
+
     def configure(self, **extra):
         self.api.new_config(self.config, [self.data], self.out, "Etc/UTC")
         if extra:

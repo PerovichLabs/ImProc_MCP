@@ -27,8 +27,8 @@ names ImProc 1.3.0 ran with the server as it was for ImProc 1.3.0.
   `environment-lmproc.yml`. Only this route puts the commit into ImProc's
   records (`run.log`, and `versions.git_commit` in each `conversion.json`).
   `git` must be on the `PATH` the server is started with.
-- `requirements-improc.txt` installs the same version from PyPI without a
-  clone. The records then hold the version but no commit (`git None`).
+- `requirements-improc.txt` names the same version on PyPI, for an install
+  without a clone into the same environment (with `--no-deps`). The records then hold the version but no commit (`git None`).
   Continuous integration tests the same code installed from a wheel that is
   built from the clone, not the file from PyPI.
 
@@ -49,7 +49,7 @@ Changes to the server's code after that commit, all for ImProc 1.3.1. They were
 tested at commit
 `38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800` on two
 Windows workstations with the Python code of ImProc 1.3.1 (every step
-passed), except the two under "After 38e30f01" below:
+passed), except those under "After 38e30f01" below:
 
 - `__init__.py`: the server is for ImProc 1.3.1. `improc_environment` reports
   another version as a problem; the server does not refuse it.
@@ -87,20 +87,39 @@ Counts of a run (`api.py`, `records.py`, `_runjob.py`)
   `source_checks.csv` of an earlier run are not reported as findings of a
   job that has not written its own. The job record holds the time and size
   of the tables before and after the run for this.
-- A job whose `work_dir` was used by a later run says so (`later_run`).
+- A job whose `work_dir` was used by a later run says so (`later_run`), and
+  its `plain_success` is then `null`: not known any more. Its exit code and
+  its lines of `run.log` stay its own. A later job that ran nothing, for
+  example for want of Java, does not count as a run.
+- A series without a record after a run can have failed with an error for
+  which ImProc writes none (a full disk). The answer says so, and
+  `improc_read_records` with `what=run_log` and `name=ERROR` gives the lines.
+- Records of ImProc 1.3.0 or earlier hold no check of the source file. The
+  last check of the file (`source_checks.csv`) then counts, as in ImProc's
+  own report.
 - A record of another source file or series under the same output name gets
   the status `RECORD_OF_ANOTHER_SOURCE` and is not counted as verified.
 - `improc_read_records` names a job that is running (`running_job`). With a
   status as `name`, `what=series_status` still counts all series.
 
-Files that the catalogue leaves out (`api.py`, `records.py`)
+Files and images that the catalogue leaves out (`api.py`, `records.py`)
+
+- `series_without_a_date`: images for which the file gives no acquisition
+  date (real). ImProc holds them back unless the configuration says
+  `undated.action: convert`, and ends with exit code 0. Before, nothing in
+  the answer named them and `plain_success` was true; it is now false.
+- `source_files_taken_for_thumbnails`: complete files that hold only small
+  8-bit colour images, which ImProc does not convert (real).
+- `series_left_out`: the number of single series that a rule leaves out, by
+  action.
 
 - `unreadable_source_files`: files that ImProc could not open, with
   `improc_check_sources` as the next step (real). A file without any image
   series is no longer among them; it is in
   `source_files_without_image_series`.
 - `source_files_without_pixel_data`: files whose pixel files are missing.
-  ImProc ends with exit code 0 for them.
+  ImProc ends with exit code 0 for them. `plain_success` is false unless a
+  converted file of the same name lies elsewhere in the sources.
 - `folders_not_read`: source folders that are not there or not readable.
 
 Checks that did not run (`api.py`)
@@ -110,10 +129,16 @@ Checks that did not run (`api.py`)
   and `improc_check_sources` ended with exit code 1, which reads as a failed
   check. ImProc is not looked for in the folder the server was started in.
 - When a check ends with an error of Python (exit code 1), the answer says
-  that this is not a result.
-- The meanings of exit code 0 of `improc_verify_output` and
-  `improc_check_sources` say what the code does not cover: a changed run
-  record, and files that ImProc has no check for.
+  that this is not a result. `improc_verify_series` is the exception: ImProc
+  ends it in this way when the OME-TIFF is damaged or cut short, and the
+  answer says "not verified" (real).
+- The meanings of the exit codes of the four checks say what each code
+  covers (read in the source of ImProc 1.3.1). Exit code 1 of
+  `improc_verify_series` can be metadata only; exit code 1 of `improc_qa`
+  after the default steps means that nothing was checked; exit code 2 of
+  `improc_verify_output` can come after a part of the files was checked.
+- The description of `improc_verify_output` said that failed outputs are in
+  no manifest. They are listed and hashed like all others (real).
 
 Jobs (`_runjob.py`, `jobs.py`, `api.py`)
 
@@ -124,6 +149,12 @@ Jobs (`_runjob.py`, `jobs.py`, `api.py`)
 - The answer about a stopped run with `force` says that only another run
   with `force` replaces the series it did not reach.
 - `improc_qa` is refused while a run is going on in the same `work_dir`.
+- The ids of jobs sort in the order in which they were started, also within
+  one second. One damaged job record no longer stops the work on the others.
+- `improc_new_config` refuses a time zone that ImProc's Python does not know,
+  and leaves no unfilled template behind when it fails. On Windows it also
+  works for a path with letters outside the code page of the system (this
+  was not tried there).
 
 Answers (`api.py`, `records.py`, `server.py`)
 
@@ -133,7 +164,10 @@ Answers (`api.py`, `records.py`, `server.py`)
   170,000 characters, which Claude Code does not pass on to a model.
 - Every tool has a title and hints (reads only, may replace, stays on this
   computer), which clients use to decide when to ask.
-- A file that cannot be read gives an error with its reason.
+- A file that cannot be read gives an error with its reason. A table that
+  ImProc is writing at that moment is not given in part.
+- The instructions of the server were longer than the 2,048 characters that
+  Claude Code passes on. They are now shorter; a test keeps them so.
 - A configuration with `analysis_config` is refused unless it has a line
   `output_root` under `analysis`: the folder for the outputs of the analysis
   could otherwise come from a file that this server does not check.
@@ -143,7 +177,8 @@ Tests
 
 - The test of a heartbeat that cannot be written no longer depends on the
   speed of the computer: its command ends when the process that watches it
-  has tried three times.
+  has tried three times. Tests that look at a run while it goes on hold the
+  stand-in at a chosen point.
 - Continuous integration runs the ten tests with the real ImProc twice, with
   ImProc installed from the clone at the tag and from a wheel built from it.
   `IMPROC_MCP_REAL_COMMIT` says which commit the records must name (`none`
@@ -245,9 +280,9 @@ Tests
 - Large files, files with many series, and long conversions (hours). The
   hosted runners read one Leica LIF file only.
 - `jobs` above 1.
-- `improc_convert` with the render, analyse and report steps, `improc_qa`
-  and `improc_list_jobs`, against the real ImProc (only against the
-  stand-in).
+- `improc_convert` with the render and analyse steps: not at all. With the
+  report step, and `improc_qa`: only against the stand-in.
+- Real `.ims` and `.oif` files.
 - ImProc installed from PyPI (`requirements-improc.txt`), on Windows. On
   Linux the ten tests with the real ImProc passed with it.
 - macOS.

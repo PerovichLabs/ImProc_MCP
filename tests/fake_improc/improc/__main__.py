@@ -60,7 +60,7 @@ def main(argv):
                     print(f"  MISSING  ome {rel}" + (f"  (a later run moved it to {where})" if moved else ""))
                     bad += 1
                 elif sha256(path) != digest:
-                    print(f"DIFFERS {rel}")
+                    print(f"  CHANGED  ome {rel}")
                     bad += 1
         print(f"{bad} problems")
         return 1 if bad else 0

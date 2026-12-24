@@ -16,10 +16,11 @@ does not protect you from other programs or from other tools that the same clien
 ## What it reads
 
 - The folders you name with `--root`, and what is below them.
-- The configuration file that a tool call names. It must lie in a root, and so must the folders it names. Two
-  settings of ImProc name a file that is read and that the server does not check: `analysis_config` and
-  `render.scale_bar.font_path`. A folder for outputs that is set in the `analysis_config` file is not used: the server
-  accepts such a configuration only when it sets `analysis.output_root` itself.
+- The configuration file that a tool call names. It must lie in a root, and so must the folders it names. Three
+  settings of ImProc name something that is only read and that the server does not check: the files `analysis_config` and
+  `render.scale_bar.font_path`, and the folders of `analysis.flim.ptu.search_dirs` (FLIM exports in PTU format). A folder
+  for outputs that is set in the `analysis_config` file is not used: the server accepts such a configuration only when it
+  sets `analysis.output_root` itself.
 - Links. A path that is given to a tool is checked after links are resolved, and refused if it leads out of the
   roots. A link **inside** a source folder is a different case: ImProc follows a link to a file when it lists the
   folder. Do not keep links to private files in a folder that you give as a source.
@@ -30,6 +31,8 @@ does not protect you from other programs or from other tools that the same clien
 - What ImProc writes: the outputs in `output_root`, the records and tables in `work_dir`, `sessions.csv` in
   `config_dir`. A run can replace earlier outputs of the same series, also with `force`; ImProc moves the earlier
   ones into folders `_superseded` and does not delete them.
+- The record of `improc_verify_series`, in the folder that the call names as `out`, inside a root.
+- While a command runs, a small lock file in `work_dir` (`.improc_mcp_job.lock.tmp`), which is removed at its end.
 - A random installation number, which ImProc makes once and keeps in your user configuration folder. ImProc writes it
   into its records (`python -m improc provenance --reset` makes a new one).
 - Its own job records (command, paths, console text) in `--state-dir`, by default `~/.improc-mcp/jobs`. This folder
@@ -42,6 +45,8 @@ source files are the only copy, make their folder read-only as well.
 
 - ImProc, as `python -m lmproc ...` and `python -m improc ...`, with the Python named by `--python`. For vendor files
   ImProc starts Java with Bio-Formats inside its own process.
+- The same Python with one of a few fixed questions before a run: whether ImProc is there and in which version, whether it
+  knows the time zone; and a small program of this server that watches each command and records its exit code.
 - On Windows, `powershell.exe`, to start a job through Windows Management Instrumentation when the client would
   otherwise end it (see "Jobs" in the README), and `taskkill` to cancel a job.
 - `git`, by ImProc, to write its own commit into the records.
