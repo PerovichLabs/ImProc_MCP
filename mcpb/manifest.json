@@ -1,0 +1,63 @@
+{
+  "manifest_version": "0.4",
+  "name": "improc-mcp",
+  "display_name": "ImProc: microscope files to OME-TIFF",
+  "version": "0.1.0",
+  "description": "Convert microscope vendor files to verified OME-TIFF with ImProc, and read the records of a run.",
+  "long_description": "Runs [ImProc](https://github.com/reillyperovich/ImProc) on this computer through its own command line: catalogue vendor files, convert them to OME-TIFF, check the outputs and read the records of a run.\n\n**ImProc is not in this extension.** Install ImProc 1.3.1 first, with its conda environment (it holds Java and Bio-Formats): see the README of ImProc_MCP. Then choose the folder of that environment and the folders with your images in the settings of this extension.\n\nInstalling this extension needs an internet connection, and a later start can need it too: Claude Desktop downloads the Python packages of this server (from pypi.org) and, if needed, Python (from github.com).\n\nImage files stay on this computer. File names, series names, log lines and tables that a tool returns become part of your conversation with Claude.",
+  "author": {
+    "name": "PerovichLabs",
+    "url": "https://github.com/PerovichLabs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/PerovichLabs/ImProc_MCP.git"
+  },
+  "homepage": "https://github.com/PerovichLabs/ImProc_MCP",
+  "documentation": "https://github.com/PerovichLabs/ImProc_MCP#readme",
+  "support": "https://github.com/PerovichLabs/ImProc_MCP/issues",
+  "license": "Apache-2.0",
+  "keywords": ["microscopy", "OME-TIFF", "Bio-Formats", "image conversion", "bioimaging"],
+  "server": {
+    "type": "uv",
+    "entry_point": "server/main.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "--frozen", "--no-dev", "server/main.py", "--improc-env", "${user_config.improc_environment}", "${user_config.folders}"],
+      "env": {"PYTHONUTF8": "1", "UV_SYSTEM_CERTS": "1"}
+    }
+  },
+  "user_config": {
+    "improc_environment": {
+      "type": "directory",
+      "title": "ImProc environment folder",
+      "description": "The folder of the conda environment that has ImProc, for example C:\\Users\\you\\miniforge3\\envs\\lmproc. On Windows it holds python.exe.",
+      "required": true
+    },
+    "folders": {
+      "type": "directory",
+      "title": "Folders ImProc may read and write",
+      "description": "The folders with your microscope files and the folder for the results. The server refuses every path outside them.",
+      "multiple": true,
+      "required": true
+    }
+  },
+  "tools": [
+    {"name": "improc_environment", "description": "Versions, the allowed folders, and whether Java and Bio-Formats are found"},
+    {"name": "improc_check_sources", "description": "Checks vendor files for being complete; reads only"},
+    {"name": "improc_new_config", "description": "Writes a new run configuration from ImProc's template; never overwrites a file"},
+    {"name": "improc_catalog", "description": "Lists the files and series of the source folders; converts nothing"},
+    {"name": "improc_convert", "description": "Starts a conversion to verified OME-TIFF in the background"},
+    {"name": "improc_job_status", "description": "State of a job now, with the last lines of its output"},
+    {"name": "improc_job_result", "description": "Waits a short time for a job to end and returns its result"},
+    {"name": "improc_list_jobs", "description": "Jobs known to the server, newest first"},
+    {"name": "improc_cancel_job", "description": "Stops a running job"},
+    {"name": "improc_read_records", "description": "Reads the records and tables ImProc wrote for a run"},
+    {"name": "improc_verify_output", "description": "Hashes every file of an output folder against its manifests"},
+    {"name": "improc_verify_series", "description": "Checks one OME-TIFF against one series of a vendor file"},
+    {"name": "improc_qa", "description": "Checks that every series in scope was converted and analysed"}
+  ],
+  "compatibility": {
+    "platforms": ["win32", "linux"]
+  }
+}

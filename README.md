@@ -100,6 +100,30 @@ check starts and Python itself ends with an error, its exit code is 1 too, the c
 answer then says that this is not a result. (`improc_verify_series` is different: ImProc ends it with such an error when
 the OME-TIFF is damaged or cut short, so the answer then says "not verified" and why.) This arrangement was tested on Linux only.
 
+### Claude Desktop extension (experimental)
+
+`improc-mcp-<version>.mcpb` on the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) installs
+this server in Claude Desktop without editing a configuration file. It is for Windows and Linux. It was tested on Linux
+with the MCP Python SDK client only, not in Claude Desktop itself and not on Windows, unless the page of the release says
+otherwise.
+
+The extension does not contain ImProc: install ImProc 1.3.1 with its conda environment first (see
+[Install](#install)). `improc-mcp` itself need not be installed in that environment.
+
+1. Download the `.mcpb` file.
+2. In Claude Desktop open Settings, Desktop app, and select Manage next to Extensions (if your Settings menu has an
+   Extensions row, select that row instead). Drag the file onto the page, or use Advanced settings, Install Extension.
+   Select Install, then confirm.
+3. Fill in two settings: the folder of the ImProc environment (for example `C:\Users\you\miniforge3\envs\lmproc`) and
+   the folders the server may read and write.
+4. Ask Claude to call `improc_environment`: the answer must hold `"ok": true`.
+
+Installing it needs an internet connection, and a later start can need it too: the Python packages of the server come
+from pypi.org and, if needed, Python from github.com. On a computer without internet use the configuration file below.
+
+The extension is not signed and not reviewed by Anthropic. If your Team or Enterprise organization limits extensions to
+a list, an Owner must add the file to that list first. It does not update itself: install the new file for a new version.
+
 ## Start
 
 ```bat
