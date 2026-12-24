@@ -12,56 +12,70 @@ import time
 
 import pytest
 
-from improc_mcp import _runjob, records
+from improc_mcp import _runjob, api, jobs, records
 from improc_mcp.jobs import JobError, JobStore
 
 WAIT = 50
 
 
-def refuse(monkeypatch, name, times):
-    """The first `times` attempts to open a file called `name` for reading are refused; the list of all attempts."""
-    real, tries = _runjob._opener or os.open, []
+def refuse(monkeypatch, *names, always=False):
+    """open() in the modules of the server refuses the files with these names (or paths): every odd attempt, so that each
+    place that opens one is refused once, or always. The list of all attempts."""
+    tries = []
 
-    def opener(path, flags):
-        if os.path.basename(path) == name:
+    def refusing(path, *args, **kwargs):
+        if path in names or os.path.basename(path) in names:
             tries.append(path)
-            if len(tries) <= times:
+            if always or len(tries) % 2:
                 raise PermissionError(errno.EACCES, "Permission denied", path)
-        return real(path, flags)
-    monkeypatch.setattr(_runjob, "_opener", opener)
+        return open(path, *args, **kwargs)
+    for module in (_runjob, api, jobs, records):
+        monkeypatch.setattr(module, "open", refusing, raising=False)
     return tries
 
 
-def converted(site, *series):
-    site.source("a", list(series) or ["s1", "s2"])
+def converted(site, check=None):
+    site.source("a", ["s1", "s2"], check=check)
     site.configure()
     run = site.api.convert(site.config, wait_seconds=WAIT)
     assert run["state"] == "finished"
     return run
 
 
+@pytest.mark.parametrize("check", [None, "incomplete"])
 @pytest.mark.parametrize("name", ["job.json", "exit.json", "console.txt", "run.log", "catalog_series.csv", "catalog_files.csv",
                                   "source_checks.csv", "a_s1.conversion.json"])
-def test_a_file_that_is_refused_for_an_instant_changes_no_answer(site, monkeypatch, name):
-    run = converted(site)
+def test_a_file_that_is_refused_for_an_instant_changes_no_answer(site, monkeypatch, name, check):
+    run = converted(site, check)
     before = site.api.job_status(run["job_id"])
-    assert before["ok"] and before["plain_success"] is True and before["series"]["verified_ok"] == 2
+    assert before["exit_code"] == (1 if check else 0) and before["plain_success"] is (not check)
+    assert before["series"]["verified_ok"] == (0 if check else 2) and before["run_log_tail"]
     records._READ.clear()                                    # so that the conversion records are opened again
-    tries = refuse(monkeypatch, name, 3)
-    assert site.api.job_status(run["job_id"]) == before and len(tries) > 3
+    tries = refuse(monkeypatch, name)
+    assert site.api.job_status(run["job_id"]) == before and len(tries) > 1
+
+
+def test_records_and_configuration_that_are_refused_for_an_instant(site, monkeypatch):
+    names = ("pipeline.yaml", "run.log", "run_config.used.yaml", "catalog_series.csv", "a_s1.conversion.json")
+    ask = (("run_log", None), ("run_log", "exit code"), ("run_config", None), ("catalog_series", None), ("overview", None),
+           ("series_record", "a_s1"))
+    with monkeypatch.context() as patch:
+        tries = refuse(patch, "pipeline.yaml")               # also when it is written
+        converted(site)
+        assert len(tries) > 1
+    before = [site.api.read_records(site.config, what, name) for what, name in ask]
+    for name in names:
+        with monkeypatch.context() as patch:
+            tries = refuse(patch, name)
+            records._READ.clear()
+            assert [site.api.read_records(site.config, what, name) for what, name in ask] == before and len(tries) > 1, name
 
 
 def test_a_job_whose_end_cannot_be_read_is_no_success_and_not_running(site, monkeypatch):
     first, second = converted(site), site.api.catalog(site.config, wait_seconds=WAIT)
     monkeypatch.setattr(_runjob, "REFUSED_FOR", 0.2)
     with monkeypatch.context() as patch:
-        real = _runjob._opener or os.open
-
-        def opener(path, flags):
-            if path == os.path.join(site.state, first["job_id"], "exit.json"):
-                raise PermissionError(errno.EACCES, "Permission denied", path)
-            return real(path, flags)
-        patch.setattr(_runjob, "_opener", opener)
+        refuse(patch, os.path.join(site.state, first["job_id"], "exit.json"), always=True)
         for ask in (site.api.job_status, site.api.job_result, site.api.cancel_job):
             with pytest.raises(JobError, match="cannot be opened at this moment.*nothing can be said about this job"):
                 ask(first["job_id"])
@@ -74,15 +88,87 @@ def test_a_job_whose_end_cannot_be_read_is_no_success_and_not_running(site, monk
 
 def test_a_record_that_stays_refused_is_not_verified_and_no_plain_success(site, monkeypatch):
     run = converted(site)
-    records._READ.clear()
     monkeypatch.setattr(_runjob, "REFUSED_FOR", 0.2)
-    refuse(monkeypatch, "a_s1.conversion.json", 10 ** 9)
-    asked = site.api.job_status(run["job_id"])
+    with monkeypatch.context() as patch:
+        records._READ.clear()
+        refuse(patch, "a_s1.conversion.json", always=True)
+        asked = site.api.job_status(run["job_id"])
+        assert site.api.read_records(site.config, "series_record", name="a_s1")["record_content"] is None
     assert asked["series"]["by_status"] == {"ok": 1, "RECORD_UNREADABLE": 1} and asked["series"]["verified_ok"] == 1
     assert asked["ok"] and asked["plain_success"] is None                      # it can hold any status
     entry = asked["series"]["failed_records"][0]
     assert entry["verified"] is False and "Permission denied" in entry["record_error"] and "Ask again" in entry["meaning"]
-    assert site.api.read_records(site.config, "series_record", name="a_s1")["record_content"] is None
+
+    # an image that was left out is known, whatever the record holds
+    site.source("b", ["s1", ("undated", "NODATE")])
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["ok"] and run["plain_success"] is False
+    records._READ.clear()
+    refuse(monkeypatch, "a_s1.conversion.json", always=True)
+    asked = site.api.job_status(run["job_id"])
+    assert asked["series"]["by_status"]["RECORD_UNREADABLE"] == 1 and asked["plain_success"] is False
+
+
+@pytest.mark.parametrize("name, note", [("console.txt", "console_note"), ("run.log", "run_log_note")])
+def test_lines_that_stay_refused_do_not_take_the_answer_away(site, monkeypatch, name, note):
+    run = converted(site, "incomplete")
+    before = site.api.job_status(run["job_id"])
+    monkeypatch.setattr(_runjob, "REFUSED_FOR", 0.2)
+    refuse(monkeypatch, name, always=True)
+    asked = site.api.job_status(run["job_id"])
+    assert note not in before and "Permission denied" in asked.pop(note)
+    lines = "console_tail" if name == "console.txt" else "run_log_tail"
+    assert before.pop(lines) and asked.pop(lines) == []
+    if name == "console.txt":          # a record of the second in which the job started does not say whose it is
+        assert before.pop("exit_code_meaning").startswith(asked.pop("exit_code_meaning"))
+    assert asked == before
+
+
+def test_checks_whose_lines_or_manifests_stay_refused(site, monkeypatch):
+    converted(site)
+    with open(os.path.join(site.out, "a", "ome", "loose.ome.tif"), "w") as fh:
+        fh.write("no manifest lists this")
+    good = site.api.verify_output(site.out, wait_seconds=WAIT)
+    assert good["ok"] and good["ome_tiffs_not_checked"]["files_total"] == 1
+    with open(os.path.join(site.out, "a", "ome", "a_s2.ome.tif"), "ab") as fh:
+        fh.write(b"changed")
+    bad = site.api.verify_output(site.out, wait_seconds=WAIT)
+    assert bad["exit_code"] == 1 and "at least one listed file differs" in bad["exit_code_meaning"]
+    monkeypatch.setattr(_runjob, "REFUSED_FOR", 0.2)
+    with monkeypatch.context() as patch:
+        refuse(patch, "improc_manifest.json", always=True)
+        asked = site.api.job_status(good["job_id"])
+        assert asked["ok"] and "Permission denied" in asked["ome_tiffs_not_checked"]["unknown"]
+        assert "It is not known whether this folder holds OME-TIFFs" in asked["exit_code_meaning"]
+    refuse(monkeypatch, "console.txt", always=True)               # without its lines exit code 1 can be a crash
+    asked = site.api.job_status(bad["job_id"])
+    assert asked["exit_code"] == 1 and asked["ok"] is False and "Permission denied" in asked["console_note"]
+    assert "could not be read" in asked["exit_code_meaning"] and "differs" not in asked["exit_code_meaning"]
+
+
+def test_the_time_for_refused_files_is_shared_where_there_are_many(site, monkeypatch):
+    converted(site)
+    lost = "20000101-000000-abcdef"
+    os.makedirs(os.path.join(site.state, lost))
+    lock_file = os.path.join(site.work, _runjob.LOCK_NAME)
+    with open(os.path.join(site.state, lost, "job.json"), "w", encoding="utf8") as fh:
+        json.dump({"job_id": lost, "kind": "convert", "command": ["x"], "work_dir": site.work, "lock_file": lock_file}, fh)
+    with open(os.path.join(site.state, lost, "heartbeat"), "w", encoding="utf8") as fh:
+        fh.write("2000-01-01T00:00:00+00:00")
+    with open(lock_file, "w", encoding="utf8") as fh:
+        fh.write(f"job {lost}, process 1\n")
+    waits, real = [], _runjob.open_to_read
+
+    def noted(path, *args, wait=None, **kwargs):
+        waits.append((os.path.basename(path), wait))
+        return real(path, *args, wait=wait, **kwargs)
+    for module in (_runjob, jobs, records):
+        monkeypatch.setattr(module, "open_to_read", noted)
+    records._READ.clear()
+    assert [j["state"] for j in site.api.list_jobs()["jobs"]] == ["finished", "lost"]
+    site.api.read_records(site.config, "series_status")
+    many = ("job.json", "exit.json", "heartbeat", "a_s1.conversion.json", "a_s2.conversion.json", _runjob.LOCK_NAME)
+    assert {name for name, _ in waits} >= set(many) and all(wait == 0 for name, wait in waits if name in many)
 
 
 def test_a_record_that_comes_between_two_looks_is_not_called_unreadable(site, monkeypatch):
@@ -116,6 +202,17 @@ def test_many_files_that_stay_refused_share_the_time(monkeypatch):
     assert 0.5 <= time.monotonic() - begun < 5 and list(got) == [*range(40), "soon", "gone"]
     assert got["soon"] == "read" and tries["gone"] == 1 and isinstance(got["gone"], FileNotFoundError)
     assert all(isinstance(got[k], records.RecordError) and tries[k] > 3 for k in range(40))
+
+    # the time begins after the first round, which can take longer by itself
+    first = []
+
+    def slow(key):
+        first.append(key)
+        if len(first) == 1:
+            time.sleep(0.7)
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return "read"
+    assert _runjob.in_rounds(slow, ["a"], (OSError,)) == {"a": "read"}
 
 
 def test_a_file_is_put_in_place_although_that_is_refused_at_first(tmp_path, monkeypatch):
@@ -158,7 +255,7 @@ def test_a_runner_that_cannot_open_its_job_says_so_at_once(site, monkeypatch):
     assert "has not reported" in waits["exit_code_meaning"]
     monkeypatch.setattr(_runjob, "REFUSED_FOR", 0.2)
     with monkeypatch.context() as patch:
-        refuse(patch, "job.json", 10 ** 9)
+        refuse(patch, "job.json", always=True)
         assert _runjob.main([folder]) == 2
     end = site.api.job_status("20260101-000000-abcdef")
     assert end["state"] == "finished" and end["exit_code"] is None and end["ok"] is False
@@ -185,12 +282,12 @@ def test_jobs_that_end_while_they_are_asked_for(tmp_path):
 @pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to open a file that another process has open")
 def test_what_windows_refuses_and_what_not(tmp_path):
     import _winapi
-    path, moved = str(tmp_path / "a.conversion.json"), str(tmp_path / "aside.json")
+    path, moved = str(tmp_path / "Größe_測試.conversion.json"), str(tmp_path / "aside.json")
     with open(path, "w", encoding="utf8") as fh:
         fh.write("{}")
 
     def hold(access, share):
-        return _winapi.CreateFile(path, access, share, _winapi.NULL, _winapi.OPEN_EXISTING, 0, _winapi.NULL)
+        return _runjob._create_file()(path, access, share, None, 3, 0x80, None)
 
     # as os.replace holds the file that it renames: with the right to delete it, shared with everyone
     handle = hold(0x00010000, 7)
@@ -203,8 +300,8 @@ def test_what_windows_refuses_and_what_not(tmp_path):
         _winapi.CloseHandle(handle)
 
     # as a program that has the file for itself: refused until it gives it back
-    handle = hold(_winapi.GENERIC_READ, 0)
-    with pytest.raises(PermissionError):
+    handle = hold(0x80000000, 0)
+    with pytest.raises(PermissionError, match="Größe_測試"):                     # the error names the file
         _runjob.open_to_read(path, wait=0)
     timer = threading.Timer(0.5, _winapi.CloseHandle, (handle,))
     timer.start()
@@ -219,3 +316,5 @@ def test_what_windows_refuses_and_what_not(tmp_path):
     with _runjob.open_to_read(path, encoding="utf8") as fh:
         os.replace(path, moved)
         assert fh.read() == "{}" and not os.path.exists(path)
+    with pytest.raises(FileNotFoundError, match="Größe_測試"):
+        _runjob.open_to_read(path)

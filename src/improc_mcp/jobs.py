@@ -216,7 +216,7 @@ class JobStore:
         beat = os.path.join(folder, "heartbeat")
         if os.path.isfile(beat):
             try:                            # the runner's own clock; on a share the file time is the server's
-                with open(beat, encoding="utf8") as fh:
+                with open_to_read(beat, encoding="utf8", wait=wait) as fh:
                     last = dt.datetime.fromisoformat(fh.read().strip()).timestamp()
             except (OSError, ValueError):   # the file is empty for a moment while it is written
                 last = os.path.getmtime(beat)

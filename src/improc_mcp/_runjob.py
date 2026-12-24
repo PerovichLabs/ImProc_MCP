@@ -19,6 +19,7 @@ server uses it to check where the process landed before it lets it run.
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import hashlib
 import json
 import os
@@ -64,15 +65,30 @@ def in_rounds(read, keys, errors: tuple) -> dict:
         time.sleep(0.05)
 
 
+@functools.cache
+def _create_file():
+    """CreateFileW of Windows. Not _winapi.CreateFile: in Python 3.11.0 to 3.11.7, 3.12.0 and 3.12.1 that does not find a
+    path with letters outside the code page of the system."""
+    import ctypes
+    from ctypes import wintypes
+    function = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    function.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                         wintypes.DWORD, wintypes.HANDLE)
+    function.restype = wintypes.HANDLE
+    return function
+
+
 def _open_and_share(path: str, flags: int) -> int:
     """Windows: open a file for reading and let other processes rename, replace or remove it meanwhile. The open() of
     Python does not: it is refused in the instant in which a file gets its name (os.replace holds the file for that),
     and as long as it has a file open, ImProc could not move that file aside."""
-    import _winapi
+    import ctypes
     import msvcrt
-    read, write, delete = 1, 2, 4                                              # FILE_SHARE_...
-    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, read | write | delete, _winapi.NULL,
-                                _winapi.OPEN_EXISTING, 0, _winapi.NULL)
+    generic_read, share_all, open_existing, normal = 0x80000000, 1 | 2 | 4, 3, 0x80     # 4: others may delete and rename
+    handle = _create_file()(path, generic_read, share_all, None, open_existing, normal, None)
+    if handle in (None, ctypes.c_void_p(-1).value):
+        code = ctypes.get_last_error()
+        raise OSError(0, ctypes.FormatError(code), path, code)      # Python makes a PermissionError and so on of the code
     return msvcrt.open_osfhandle(handle, os.O_RDONLY)
 
 
@@ -96,9 +112,10 @@ LOCK_NAME = ".improc_mcp_job.lock.tmp"     # a name ImProc leaves out of its run
 _LOCK_BYTE = 1 << 30                       # Windows locks one byte far behind the text, which stays readable
 
 
-def take_lock(path: str):
-    """Open `path` and lock it without waiting. The open file, or None if another process holds the lock."""
-    fd = patiently(lambda: os.open(path, os.O_RDWR | os.O_CREAT, 0o644))     # refused while the last holder removes it
+def take_lock(path: str, wait: float | None = None):
+    """Open `path` and lock it without waiting for the lock. The open file, or None if another process holds the lock.
+    `wait` as in `patiently`: Windows refuses the file while the last holder removes it."""
+    fd = patiently(lambda: os.open(path, os.O_RDWR | os.O_CREAT, 0o644), wait)
     try:
         if os.name == "nt":
             import msvcrt
@@ -126,10 +143,10 @@ def close_lock(fd) -> None:
     os.close(fd)
 
 
-def lock_text(path: str) -> str:
-    """What the holder of the lock wrote about itself, in one line."""
+def lock_text(path: str, wait: float | None = None) -> str:
+    """What the holder of the lock wrote about itself, in one line; `wait` as in `patiently`."""
     try:
-        with open_to_read(path, "rb") as fh:
+        with open_to_read(path, "rb", wait=wait) as fh:
             return "; ".join(fh.read(1000).decode("utf8", errors="replace").strip().splitlines())
     except OSError:
         return ""

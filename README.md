@@ -274,12 +274,15 @@ The answer about a catalogue or conversion counts the series by the status of th
   known any more). Its exit code and its lines of the console and of `run.log` stay its own; when no line of `run.log` is
   known to be of the job, because the file was removed or replaced since, `run_log_note` says so. A later job that ran
   nothing does not count.
+- When the console output or `run.log` cannot be read, `console_note` or `run_log_note` says why; the rest of the answer
+  stays as it is.
 - `NO_RECORD` is the status of a series that no run has selected yet, or whose conversion ended with an error for which
   ImProc writes no record (for example a full disk). The error is in `run.log`: `what=run_log` with `name=ERROR`.
 - `improc_read_records` always counts every record. While a job runs, its answer names it under `running_job`.
-- `RECORD_UNREADABLE` is the status this server gives when the record of a series is there and could not be read; the
-  series is not counted as verified, and `record_error` says why. On Windows another program, for example a virus scanner,
-  can have a file for itself for a moment. The server asks again for 2 s before it says so; ask once more later.
+- `RECORD_UNREADABLE` is the status this server gives when the record of a series could not be read; the series is not
+  counted as verified, and `record_error` says why. On Windows another program, for example a virus scanner, can have a
+  file for itself for a while: the server asks again for 2 s before it says so; ask once more later. A damaged record
+  stays so until a run selects the series again.
 - `RECORD_OF_ANOTHER_SOURCE` is the status this server gives when the record under the name of an output belongs to
   another source file or series: this series is not converted, although a verified OME-TIFF has its name.
 
@@ -317,7 +320,8 @@ that neither case is read as something else:
 
 `plain_success` is true only for exit code 0 with no incomplete and no marked source file, and when the catalogue step of
 this run left out no image of the kinds that the next section marks with **0**. It is `null` (not known) after a later
-run on the same `work_dir`, and when a conversion record could not be read (`RECORD_UNREADABLE`). A run without that step
+run on the same `work_dir`, and when a conversion record could not be read (`RECORD_UNREADABLE`) and nothing else shows
+already that the run was no plain success. A run without that step
 (`steps="convert"`) does not repeat what an earlier catalogue left out; `improc_read_records` (`what=overview`) names it.
 
 `improc_check_sources` knows the structure of some formats only. In `.oib`, `.oir`, `.oif` and `.ims` files, and in a

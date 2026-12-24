@@ -76,15 +76,21 @@ stand-in for ImProc, on hosted runners with Linux and Windows):
   it its name, or for as long as a program such as a virus scanner has it for
   itself. A question about a job in the instant in which it ended was then
   answered with an error (`PermissionError`) instead of the result, in 4 of
-  525 jobs of the server's tests (point 5). Every file of a job and of ImProc
-  is now opened in a way that a change of its name does not disturb, and asked
-  for again for 2 s when it is refused. In the same way ImProc can now move a
-  record aside while the server reads it, which Windows refused before.
-- A conversion record that stays closed gets the status `RECORD_UNREADABLE`
-  with the reason (`record_error`), is not counted as verified, and makes
-  `plain_success` `null`. A job whose own record stays closed gives an error
-  that says so, never a result. A record that was written between two looks at
-  it is no longer called unreadable.
+  525 jobs of the server's tests (point 5). The server now reads every file of
+  a job and of ImProc in a way that a change of its name does not disturb, and
+  asks again for up to 2 s when it is refused. For the same reason ImProc can
+  now move a record aside while the server reads it, which Windows refused
+  before.
+- A conversion record that stays closed or is damaged gets the status
+  `RECORD_UNREADABLE` with the reason (`record_error`) and is not counted as
+  verified. `plain_success` is then `null`, unless something else shows already
+  that it is false. A job whose own record stays closed gives an error that
+  says so, never a result. A record that was written between two looks at it is
+  no longer called unreadable.
+- When the console output or `run.log` of a job stays closed, the answer keeps
+  its state, exit code and counts, and `console_note` or `run_log_note` says
+  what is missing. `improc_verify_output` says so when it could not look for
+  OME-TIFFs that no manifest lists.
 - A process that watches a job and cannot open the job's record says so at
   once. Before, the job was shown as `running` for 300 s and then as `lost`.
 - A job without a first report is still shown as `running` for up to 300 s.

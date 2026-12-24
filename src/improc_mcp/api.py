@@ -97,6 +97,12 @@ NOT_LISTED = (". NOT CHECKED: {n} OME-TIFF(s) that no manifest in this folder li
               "run that was stopped before it wrote its manifest, of another program, or listed in the manifest of a folder above "
               "this one. This check says nothing about them; improc_verify_series compares one of them with its source")
 CUT_LINE = "the source file is incomplete"        # in the line of the log about such a file, refused or converted all the same
+NOT_READ = "{name} could not be read just now: {err}. Another program can have it for itself for a while: ask again"
+NO_CONSOLE = ("exit code 1 is the code of a check that found something, and also of one that stopped before its end. The console "
+              "output, which tells the two apart, could not be read (see console_note): ask again before anything is said "
+              "about the files")
+NOT_LOOKED_FOR = (". It is not known whether this folder holds OME-TIFFs that no manifest lists: a manifest could not be read "
+                  "(see ome_tiffs_not_checked)")
 NO_LOG_LINES = ("no line of run.log is known to be of this job: the file cannot be read, it was removed or replaced since, or "
                 "the job wrote none. console_tail has the lines that the job printed")
 MEANWHILE = (". Job {job} was at work on this folder during the check: a file that it replaced counts as CHANGED or MISSING "
@@ -290,19 +296,30 @@ class Api:
         else:
             out["exit_code_meaning"] = job.get("error", "") + (
                 FORCED_TEXT if forced and not job.get("command_still_runs") else "")
+        # a file of lines that stays closed must not take away what is known of the job
+        try:
+            console = self.jobs.console_tail(job["job_id"], 400)
+        except OSError as err:
+            console, out["console_note"] = None, NOT_READ.format(name="console.txt", err=err)
         if state == FINISHED and code == 1 and kind in RESULT_LINES:       # a run logs its errors itself and goes on
-            lines = self.jobs.console_tail(job["job_id"], 400)
-            if not any(line.startswith(RESULT_LINES[kind]) for line in lines):
+            if console is None:
+                out["exit_code_meaning"] = NO_CONSOLE
+            elif not any(line.startswith(RESULT_LINES[kind]) for line in console):
                 out["exit_code_meaning"] = (READ_ERROR if kind == "verify_series" and not any(
-                    NOT_STARTED.match(line) for line in lines) else NO_RESULT)
+                    NOT_STARTED.match(line) for line in console) else NO_RESULT)
         if kind == "verify_output" and state == FINISHED and code in (0, 1):
             self._what_was_not_checked(job, out)
-        out["console_tail"] = self.jobs.console_tail(job["job_id"], tail_lines)
+        out["console_tail"] = (console or [])[-tail_lines:] if tail_lines else []
         if job.get("run_log"):
             begin, end = self._place_in_log(job)
-            out["run_log_tail"] = read_tail(job["run_log"], tail_lines, start=begin or 0, end=end)
-            if begin is None or (state != RUNNING and tail_lines > 0 and not out["run_log_tail"] and not ran_nothing(job)):
-                out["run_log_note"] = NO_LOG_LINES
+            try:
+                out["run_log_tail"] = read_tail(job["run_log"], tail_lines, start=begin or 0, end=end)
+            except OSError as err:
+                out.update(run_log_tail=[], run_log_note=NOT_READ.format(name="run.log", err=err))
+            else:
+                if begin is None or (state != RUNNING and tail_lines > 0 and not out["run_log_tail"]
+                                     and not ran_nothing(job)):
+                    out["run_log_note"] = NO_LOG_LINES
         if kind in PIPELINE_KINDS and job.get("work_dir"):
             self._describe_run(job, out, forced)
         return records.shorten(out)
@@ -341,8 +358,11 @@ class Api:
         if os.path.isdir(target):
             try:
                 loose = records.in_no_manifest(target, self.roots)
-            except (records.RecordError, OSError, AttributeError, KeyError, TypeError, ValueError):
-                return                           # a manifest that is not as ImProc writes it
+            except (records.RecordError, OSError, AttributeError, KeyError, TypeError, ValueError) as err:
+                # refused, damaged, or not as ImProc writes it
+                out["ome_tiffs_not_checked"] = {"unknown": f"{type(err).__name__}: {err}"}
+                out["exit_code_meaning"] += NOT_LOOKED_FOR
+                return
             if loose:
                 out["ome_tiffs_not_checked"] = {"files_total": len(loose), "files": loose[:20]}
                 out["exit_code_meaning"] += NOT_LISTED.format(n=len(loose))
@@ -461,15 +481,18 @@ class Api:
                 # ImProc keeps the rows of files that a run did not select. A refused file whose series have a verified
                 # output gets no new record, and so does a file that is converted all the same: only the log tells. The
                 # console has the same lines and stays with the job
-                said = self.jobs.console_lines(job["job_id"], CUT_LINE)
+                try:
+                    said = self.jobs.console_lines(job["job_id"], CUT_LINE)
+                except OSError:
+                    said = None                              # console_note says so
                 if code == 1 and (any(e["status"] == records.SOURCE_REFUSED for e in mine)
-                                  or any("series not converted" in line for line in said)):
+                                  or any("series not converted" in line for line in said or ())):
                     out["exit_code_meaning"] += (". SOURCE INCOMPLETE: " + check["incomplete"]["meaning"]
                                                  + " (see source_check.incomplete)")
                 here = {e["source"] for e in mine if records.INCOMPLETE == e.get("source_check")
                         or e["status"] == records.SOURCE_REFUSED}
-                earlier = [f["path"] for f in check["incomplete"]["source_files"]
-                           if f["path"] not in here and not any(f["path"] in line for line in said)]
+                earlier = [f["path"] for f in check["incomplete"]["source_files"] if said is not None
+                           and f["path"] not in here and not any(f["path"] in line for line in said)]
                 if earlier:
                     check["note"] = (f"no line and no record of this job says that {len(earlier)} of the files shown under "
                                      f"incomplete is incomplete (the first: {earlier[0]}): an earlier run found them so, and "
@@ -496,7 +519,7 @@ class Api:
             (found.get("source_files_taken_for_thumbnails", {}).get("source_files_total", 0),
              "source file(s) taken for thumbnails", "source_files_taken_for_thumbnails")) if n]
         if missed or "not_taken_in_unknown" in found:
-            if out.get("plain_success"):
+            if out.get("plain_success") or missed and out["ok"] and not stale:      # known, whatever a record holds
                 out["plain_success"] = False
         if missed and state == FINISHED and code in (0, 1):
             nothing_else = code == 1 and out.get("series", {}).get("to_convert") == 0
@@ -717,19 +740,20 @@ class Api:
                            config_file=path, reports=os.path.join(work, "reports"))
 
     # ------------------------------------------------------------------ jobs
-    def _goes_on(self, job: dict) -> bool:
-        """Is the lock of this job on its work_dir still held? Its command then runs, whatever the heartbeat says."""
+    def _goes_on(self, job: dict, wait: float | None = None) -> bool:
+        """Is the lock of this job on its work_dir still held? Its command then runs, whatever the heartbeat says. `wait`:
+        how long a lock file that is refused is asked for again; 0 where many jobs are looked at."""
         path = job.get("lock_file")
-        if not path or f"job {job['job_id']}," not in lock_text(path):
+        if not path or f"job {job['job_id']}," not in lock_text(path, wait):
             return False
-        lock = take_lock(path)
+        lock = take_lock(path, wait)
         if lock is not None:
             close_lock(lock)
         return lock is None
 
     def _at_work(self, job: dict) -> bool:
         """Whether the command of a job runs now, also when the process that watches it is gone."""
-        return job["state"] == RUNNING or job["state"] == LOST and self._goes_on(job)
+        return job["state"] == RUNNING or job["state"] == LOST and self._goes_on(job, wait=0)
 
     def _job(self, job_id: str) -> dict:
         """The job. "lost" is said only after a second look: when the computer was asleep, the heartbeat is old until
@@ -770,7 +794,7 @@ class Api:
         out = {"jobs_total": len(jobs),
                "jobs": [{k: j[k] for k in keys if k in j} for j in jobs[:min(max(int(limit), 1), MAX_JOBS)]]}
         for job, shown in zip(jobs, out["jobs"]):
-            if job["state"] == LOST and self._goes_on(job):
+            if job["state"] == LOST and self._goes_on(job, wait=0):
                 shown["command_still_runs"] = True
         if damaged:
             out["damaged_job_records"] = damaged[:MAX_JOBS]      # improc_job_status gives the reason

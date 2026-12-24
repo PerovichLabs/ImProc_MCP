@@ -38,9 +38,11 @@ MEANINGS = {
                    "has not passed: the series has no verified OME-TIFF now. The earlier file is kept where "
                    "output_moved_to says; without output_moved_to it could not be moved and is still under its name "
                    "(see reason): it must not be used",
-    UNREADABLE: "there is a conversion record of this series, but it could not be read (see record_error): the series is not "
-                "counted as verified, and nothing is known about it from here. Ask again: another program, for example a "
-                "virus scanner, can have the file for itself for a while",
+    UNREADABLE: "the conversion record of this series, if there is one, could not be read (see record_error): the series is "
+                "not counted as verified, and nothing is known about it from here. Ask again when record_error says that "
+                "the file was refused (permission denied, or in use): another program, for example a virus scanner, can have "
+                "it for itself for a while. A damaged record stays so until a run selects the series again: ImProc then "
+                "converts it again",
     OTHER_SOURCE: "the record under this output name is the conversion of another source file or series (see "
                   "record_source and record_series): this series has not been converted. The next run that selects "
                   "it converts it; ImProc then moves the other output to _superseded",
