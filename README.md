@@ -274,8 +274,9 @@ The answer about a catalogue or conversion counts the series by the status of th
   known any more). Its exit code and its lines of the console and of `run.log` stay its own; when no line of `run.log` is
   known to be of the job, because the file was removed or replaced since, `run_log_note` says so. A later job that ran
   nothing does not count.
-- When the console output or `run.log` cannot be read, `console_note` or `run_log_note` says why; the rest of the answer
-  stays as it is.
+- When the console output or `run.log` cannot be read, `console_note` or `run_log_note` says why; the state, the exit code
+  and the counts stay as they are. What only the console output can say is then missing: the words `SOURCE INCOMPLETE`
+  for a file of which this job wrote no record, and that a file was found incomplete by an earlier run only.
 - `NO_RECORD` is the status of a series that no run has selected yet, or whose conversion ended with an error for which
   ImProc writes no record (for example a full disk). The error is in `run.log`: `what=run_log` with `name=ERROR`.
 - `improc_read_records` always counts every record. While a job runs, its answer names it under `running_job`.

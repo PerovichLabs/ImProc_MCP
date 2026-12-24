@@ -122,6 +122,9 @@ def test_lines_that_stay_refused_do_not_take_the_answer_away(site, monkeypatch, 
     if name == "console.txt":          # a record of the second in which the job started does not say whose it is
         assert before.pop("exit_code_meaning").startswith(asked.pop("exit_code_meaning"))
     assert asked == before
+    os.remove(os.path.join(site.work, "run.log"))
+    asked = site.api.job_status(run["job_id"])
+    assert ("console_tail has the lines" in asked["run_log_note"]) is (name != "console.txt") is bool(asked["console_tail"])
 
 
 def test_checks_whose_lines_or_manifests_stay_refused(site, monkeypatch):
@@ -242,6 +245,31 @@ def test_the_lock_is_taken_although_its_file_is_refused_at_first(tmp_path, monke
     lock = _runjob.take_lock(path)
     assert lock is not None and len(tries) == 4
     _runjob.close_lock(lock)
+
+
+def test_the_lock_file_of_a_lost_job_that_stays_refused_takes_no_answer_away(site, monkeypatch):
+    run, lost, real = converted(site), "20260101-000000-abcdef", os.open
+    lock = os.path.join(site.work, _runjob.LOCK_NAME)
+    os.makedirs(os.path.join(site.state, lost))
+    with open(os.path.join(site.state, lost, "job.json"), "w", encoding="utf8") as fh:
+        json.dump({"job_id": lost, "kind": "convert", "started_utc": "2026-01-01T00:00:00+00:00", "lock_file": lock,
+                   "work_dir": site.work}, fh)
+    with open(os.path.join(site.state, lost, "heartbeat"), "w", encoding="utf8") as fh:
+        fh.write("2026-01-01T00:00:00+00:00")
+    with open(lock, "w", encoding="utf8") as fh:             # left behind by a power cut
+        fh.write(f"job {lost}, convert")
+
+    def refused(name, *args, **kwargs):                      # to write: another program lets the others only read it
+        if name == lock:
+            raise PermissionError(errno.EACCES, "Permission denied", name)
+        return real(name, *args, **kwargs)
+    ask = (site.api.list_jobs, lambda: site.api.read_records(site.config), lambda: site.api.job_status(run["job_id"]),
+           lambda: site.api.job_status(lost))
+    before = [question() for question in ask]
+    assert before[-1]["state"] == "lost" and before[2]["exit_code"] == 0
+    monkeypatch.setattr(_runjob, "REFUSED_FOR", 0.2)
+    monkeypatch.setattr(_runjob.os, "open", refused)
+    assert [question() for question in ask] == before
 
 
 def test_a_runner_that_cannot_open_its_job_says_so_at_once(site, monkeypatch):

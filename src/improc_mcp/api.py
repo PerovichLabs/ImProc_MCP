@@ -104,7 +104,7 @@ NO_CONSOLE = ("exit code 1 is the code of a check that found something, and also
 NOT_LOOKED_FOR = (". It is not known whether this folder holds OME-TIFFs that no manifest lists: a manifest could not be read "
                   "(see ome_tiffs_not_checked)")
 NO_LOG_LINES = ("no line of run.log is known to be of this job: the file cannot be read, it was removed or replaced since, or "
-                "the job wrote none. console_tail has the lines that the job printed")
+                "the job wrote none")
 MEANWHILE = (". Job {job} was at work on this folder during the check: a file that it replaced counts as CHANGED or MISSING "
              "until it has ended and has written its manifests, and its new files are in no manifest yet. That is no "
              "damage: check again when the job has ended")
@@ -319,7 +319,8 @@ class Api:
             else:
                 if begin is None or (state != RUNNING and tail_lines > 0 and not out["run_log_tail"]
                                      and not ran_nothing(job)):
-                    out["run_log_note"] = NO_LOG_LINES
+                    out["run_log_note"] = NO_LOG_LINES + (". console_tail has the lines that the job printed"
+                                                          if out["console_tail"] else "")
         if kind in PIPELINE_KINDS and job.get("work_dir"):
             self._describe_run(job, out, forced)
         return records.shorten(out)
@@ -746,7 +747,10 @@ class Api:
         path = job.get("lock_file")
         if not path or f"job {job['job_id']}," not in lock_text(path, wait):
             return False
-        lock = take_lock(path, wait)
+        try:
+            lock = take_lock(path, wait)
+        except OSError:        # removed since, or in use by a program that lets nobody write to it. Windows gives such a
+            return False       # program no file that the holder of the lock has open for writing: nobody holds it
         if lock is not None:
             close_lock(lock)
         return lock is None
