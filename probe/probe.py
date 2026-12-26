@@ -33,9 +33,12 @@ FOLDERS = [ENV, *(os.path.join(ENV, *f.split("/")) for f in ("Library/mingw-w64/
 other = os.path.abspath("other"); os.makedirs(other, exist_ok=True)
 shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "version.dll"), os.path.join(other, "libiomp5md.dll"))
 P = os.environ["PATH"]; sep = os.pathsep
-PATHS = {"as it is": P, "activated": sep.join(FOLDERS) + sep + P, "Library\\bin first": FOLDERS[3] + sep + P,
-         "with another libiomp5md": other + sep + P, "with another, then activated": sep.join(FOLDERS) + sep + other + sep + P,
-         "with another, env last": other + sep + P + sep + sep.join(FOLDERS)}
+shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "version.dll"), os.path.join(other, "libomp.dll"))
+print("libomp.dll on the PATH of the runner:", [d for d in P.split(sep) if os.path.isfile(os.path.join(d, "libomp.dll"))])
+N = sep.join(d for d in P.split(sep) if not os.path.isfile(os.path.join(d, "libomp.dll")))      # as on a computer without LLVM
+PATHS = {"as it is": P, "no libomp": N, "no libomp, activated": sep.join(FOLDERS) + sep + N, "no libomp, env last": N + sep + sep.join(FOLDERS),
+         "another libomp": other + sep + N, "another libomp, activated": sep.join(FOLDERS) + sep + other + sep + N,
+         "another libomp, env last": other + sep + N + sep + sep.join(FOLDERS)}
 print("libiomp5md.dll on the PATH of the runner:", [d for d in P.split(sep) if os.path.isfile(os.path.join(d, "libiomp5md.dll"))])
 print("in System32:", os.path.isfile(os.path.join(os.environ["SystemRoot"], "System32", "libiomp5md.dll")))
 print("in the environment:", [os.path.join(f, n) for f, _, ns in os.walk(ENV) for n in ns if "iomp5" in n.lower() or n.lower().startswith("mkl_rt") or "mkl_intel_thread" in n.lower()])
@@ -52,6 +55,9 @@ for n in ("mkl_intel_thread.3.dll", "mkl_rt.3.dll", "mkl_core.3.dll", "libiomp5m
     v = [e.entries.get(b"FileVersion") for i in getattr(pe, "FileInfo", []) for x in i if hasattr(x, "StringTable") for e in x.StringTable]
     print(n, os.path.getsize(f), v, "imports", [i.dll.decode() for i in getattr(pe, "DIRECTORY_ENTRY_IMPORT", [])],
           "delay", [(i.dll.decode(), len(i.imports)) for i in getattr(pe, "DIRECTORY_ENTRY_DELAY_IMPORT", [])])
+    if n == "libiomp5md.dll":
+        e = pe.DIRECTORY_ENTRY_EXPORT.symbols
+        print("   exports", len(e), "forwarded", sum(1 for x in e if x.forwarder), [(x.name, x.forwarder) for x in e][:4])
 LOADED = r"""
 import ctypes, os, sys
 from ctypes import wintypes as w

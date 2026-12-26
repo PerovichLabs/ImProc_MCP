@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [yml, lock]
+        env: [yml]
     env:
       PYTHONUTF8: "1"
       IMPROC_REF: 339616646e11aeae1f7e556bdfe558eeced92dc4
