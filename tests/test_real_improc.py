@@ -54,12 +54,17 @@ LIFETIME_BYTES = 36473836
 JOB_LIMIT_S = 900            # the longest one command of ImProc may take here
 
 
+FETCHED = {}                    # by SHA-256: a file that two tests use is asked for once
+
+
 def fetch(path, url=SOURCE_URL, sha256=SOURCE_SHA256, size=SOURCE_BYTES, local="IMPROC_MCP_REAL_SOURCE"):
     """Put a source file at `path`: a copy of the file that the environment variable `local` names, or, without it, from `url`."""
     last = None
     for attempt in range(4):
         try:
-            if os.environ.get(local):
+            if sha256 in FETCHED:
+                data = FETCHED[sha256]
+            elif os.environ.get(local):
                 with open(os.environ[local], "rb") as fh:
                     data = fh.read()
             else:
@@ -73,6 +78,7 @@ def fetch(path, url=SOURCE_URL, sha256=SOURCE_SHA256, size=SOURCE_BYTES, local="
         raise RuntimeError(f"{url} could not be fetched: {last}")
     assert len(data) == size and hashlib.sha256(data).hexdigest() == sha256, \
         "the fetched file is not the file this test was written for"
+    FETCHED[sha256] = data
     with open(path, "wb") as fh:
         fh.write(data)
 
