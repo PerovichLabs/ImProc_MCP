@@ -1,0 +1,9 @@
+# Shown on the page "New issue". Security problems do not belong in a public issue (see SECURITY.md).
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/PerovichLabs/ImProc_MCP/security/advisories/new
+    about: Report it privately. Do not open a public issue.
+  - name: A conversion result, a vendor format, or ImProc's own messages
+    url: https://github.com/reillyperovich/ImProc/issues
+    about: The server only starts ImProc. Problems that also occur with ImProc's own command line belong there.

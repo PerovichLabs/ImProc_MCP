@@ -6,3 +6,7 @@ dist/
 .pytest_cache/
 .venv/
 venv/
+# built bundles
+*.mcpb
+# the public test files, when tests/public_files.py puts them here
+public_files/

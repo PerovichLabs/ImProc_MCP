@@ -22,12 +22,28 @@ def exit_record(folder):
         return json.load(fh)
 
 
-def test_exit_code_is_recorded_when_the_heartbeat_cannot_be_written(tmp_path):
-    folder = job_folder(tmp_path, [sys.executable, "-c", "import time, sys; time.sleep(2.5); sys.exit(3)"])
+def test_exit_code_is_recorded_when_the_heartbeat_cannot_be_written(tmp_path, monkeypatch):
+    # The command ends when the file `release` appears, and the test makes it when the runner waits for the
+    # third time: three writes of the heartbeat have failed by then, however slow the machine is.
+    release = str(tmp_path / "release")
+    code = ("import os, sys, time\n"
+            "end = time.monotonic() + 120\n"
+            f"while not os.path.exists({release!r}) and time.monotonic() < end:\n"
+            "    time.sleep(0.05)\n"
+            f"sys.exit(3 if os.path.exists({release!r}) else 9)\n")
+    folder = job_folder(tmp_path, [sys.executable, "-c", code])
     os.makedirs(os.path.join(folder, "heartbeat"))           # a folder: every write of the heartbeat fails
+    wait, waits = _runjob.subprocess.Popen.wait, []
+
+    def counted(self, timeout=None):
+        waits.append(timeout)
+        if len(waits) == 3:
+            open(release, "w").close()
+        return wait(self, timeout)
+    monkeypatch.setattr(_runjob.subprocess.Popen, "wait", counted)
     assert _runjob.main([folder]) == 0
     end = exit_record(folder)
-    assert end["exit_code"] == 3 and end["error"] is None and end["heartbeat_problems"]["count"] >= 2
+    assert end["exit_code"] == 3 and end["error"] is None and end["heartbeat_problems"]["count"] >= 3
 
 
 def test_exit_is_recorded_when_the_runner_is_interrupted(tmp_path, monkeypatch):
@@ -94,3 +110,28 @@ def test_summary_and_conversion_log_name_the_report_step(site):
     for what in ("summary", "conversion_log"):
         with pytest.raises(RecordError, match="written by the report step"):
             site.api.read_records(site.config, what)
+
+def test_stopping_a_command_is_tried_again(tmp_path, monkeypatch):
+    folder = job_folder(tmp_path, [sys.executable, "-c", "import time; time.sleep(60)"])
+    open(os.path.join(folder, "cancel"), "w").close()
+    stop, tries = _runjob.stop_tree, []
+
+    def second_time(proc):
+        tries.append(proc.pid)
+        if len(tries) > 1:
+            stop(proc)
+    monkeypatch.setattr(_runjob, "stop_tree", second_time)
+    assert _runjob.main([folder]) == 0
+    assert len(tries) >= 2 and exit_record(folder)["cancelled"] is True
+
+
+def test_the_state_of_the_tables_at_the_end_is_recorded(tmp_path):
+    work = str(tmp_path / "work")
+    os.makedirs(work)
+    before = _runjob.table_stamps(work)
+    assert set(before) == set(_runjob.RUN_TABLES) and not any(before.values())
+    table = os.path.join(work, "catalog_files.csv")
+    folder = job_folder(tmp_path, [sys.executable, "-c", f"open({table!r}, 'w').write('path')"], work_dir=work)
+    assert _runjob.main([folder]) == 0
+    after = exit_record(folder)["tables_after"]
+    assert after == _runjob.table_stamps(work) and after["catalog_files.csv"] and not after["catalog_series.csv"]
