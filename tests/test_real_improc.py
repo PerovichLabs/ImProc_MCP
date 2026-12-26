@@ -1,72 +1,46 @@
 """
-The server against the real ImProc, through the MCP SDK client, on one small public Leica file.
+The server against the real ImProc, through the MCP SDK client, on two public Leica files: a small one, and one with
+fluorescence lifetimes, which is analysed.
 
 These tests run only when IMPROC_MCP_REAL_SERVER holds the path of the improc-mcp program of an environment
 that has ImProc with Java and Bio-Formats (see README, Tests). The client starts that program by its path,
 without an activated environment and with only the environment variables the SDK passes on, as a client
 application does. The tests run in the order they are written; each one starts a server of its own on the same
-folders, so every later test also reads what an earlier server left.
+folders, so every later test also reads what an earlier server left. The last tests have folders of their own.
 
 Every statement about a conversion is taken from what ImProc wrote: its exit code and its conversion records.
 """
 import datetime as dt
-import hashlib
 import json
 import os
+import shutil
 import sys
 import time
-import urllib.request
 
 import anyio
 import pytest
+import yaml
 
 from mcp import ClientSession, StdioServerParameters, stdio_client
+from public_files import LIFETIME, SMALL, fetch
 
 SERVER = os.environ.get("IMPROC_MCP_REAL_SERVER")
 pytestmark = pytest.mark.skipif(not SERVER, reason="IMPROC_MCP_REAL_SERVER is not set: no real ImProc to test with")
 
-IMPROC_VERSION = "1.3.1"
+IMPROC_VERSIONS = ("1.3.1", "1.4.0")         # one of them must be installed
 # The commit of the ImProc clone under test (the workflow sets it from the clone at the tag); the records must
 # then name it. Without it the records may name any commit, or none (ImProc installed from a wheel: "git None"),
 # and run.log must name the same. With the value "none" (the workflow's wheel install) they must name none.
 IMPROC_COMMIT = os.environ.get("IMPROC_MCP_REAL_COMMIT", "")
 
-# A public Leica file (three XZ scans, 2 MB) from the test files of the readlif project (GPL-3.0), fetched at a
-# fixed commit when the test runs and checked by its SHA-256. It is not part of this repository.
-SOURCE_NAME = "xz-example.lif"
-SOURCE_URL = ("https://raw.githubusercontent.com/Arcadia-Science/readlif/"
-              "9bfd7e5edf1b7ac67806a0ec11223bb9368c4b20/tests/artifacts/xz-example/xz-example.lif")
-SOURCE_SHA256 = "1b69f2a44d82992d675cb7b7666c32593ea688166bc887e1f1158583cad2cb1b"
-SOURCE_BYTES = 2024563
-
 JOB_LIMIT_S = 900            # the longest one command of ImProc may take here
 
 
-def fetch(path):
-    """Put the source file at `path`: a copy of IMPROC_MCP_REAL_SOURCE when that is set, else from SOURCE_URL."""
-    last = None
-    for attempt in range(4):
-        try:
-            if os.environ.get("IMPROC_MCP_REAL_SOURCE"):
-                with open(os.environ["IMPROC_MCP_REAL_SOURCE"], "rb") as fh:
-                    data = fh.read()
-            else:
-                with urllib.request.urlopen(SOURCE_URL, timeout=120) as response:
-                    data = response.read()
-            break
-        except OSError as err:
-            last = err
-            time.sleep(5 * (attempt + 1))
-    else:
-        raise RuntimeError(f"{SOURCE_URL} could not be fetched: {last}")
-    assert len(data) == SOURCE_BYTES and hashlib.sha256(data).hexdigest() == SOURCE_SHA256, \
-        "the fetched file is not the file this test was written for"
-    with open(path, "wb") as fh:
-        fh.write(data)
-
-
 class Real:
-    def __init__(self, base):
+    def __init__(self, base, name=SMALL, path=None):
+        """`name`: the public file (public_files.py); `path`: the PATH that the client gives to the server, None: that of the
+        tests."""
+        self.env = {"PATH": path} if path else None
         self.root = os.path.realpath(base / "root")
         self.state = os.path.realpath(base / "state")
         self.data = os.path.join(self.root, "data")
@@ -75,13 +49,14 @@ class Real:
         self.config = os.path.join(self.root, "pipeline.yaml")
         for folder in (self.data, self.out, self.checks):
             os.makedirs(folder)
-        self.source = os.path.join(self.data, SOURCE_NAME)
-        fetch(self.source)
+        self.source = os.path.join(self.data, name)
+        fetch(name, self.source)
         self.series = []         # entries of series_status after the conversion
 
     def talk(self, work):
         """Run `work(call)` in a client session of its own; call(tool, **arguments) returns what the tool gave."""
-        params = StdioServerParameters(command=SERVER, args=["--root", self.root, "--state-dir", self.state])
+        params = StdioServerParameters(command=SERVER, args=["--root", self.root, "--state-dir", self.state],
+                                       env=self.env)
 
         async def run():
             async with stdio_client(params) as (read, write):
@@ -128,7 +103,7 @@ def test_environment(real):
 
     env = real.talk(work)
     print(show(env))
-    assert env["improc_version"] == IMPROC_VERSION and env["java_and_bioformats_present"] is True
+    assert env["improc_version"] in IMPROC_VERSIONS and env["java_and_bioformats_present"] is True
     assert env["ok"] is True and env["problems"] == []
     assert env["roots"] == [real.root]
     # the server was started by its path: ImProc's Python is the one of that environment
@@ -166,7 +141,7 @@ def test_catalog(real):
     assert job["state"] == "finished" and job["exit_code"] == 0 and job["ok"] is True
     assert job["kind"] == "catalog" and job["start"]["method"] != "child"
     assert files["rows_total"] == 1
-    assert [os.path.basename(r["path"]) for r in series["rows"]] == [SOURCE_NAME] * series["rows_total"]
+    assert [os.path.basename(r["path"]) for r in series["rows"]] == [SMALL] * series["rows_total"]
     to_convert = [r for r in series["rows"] if r["action"] == "convert"]
     assert to_convert, "the catalogue marks no series of the file to convert"
     # the catalogue converts nothing, and the server says so
@@ -241,12 +216,14 @@ def test_read_records(real):
     commit = content["versions"]["git_commit"]
     if IMPROC_COMMIT == "none":
         assert commit is None, f"the record names commit {commit!r}, but ImProc is installed from a wheel"
-    elif IMPROC_COMMIT or commit is not None:
-        assert commit and IMPROC_COMMIT.startswith(commit if IMPROC_COMMIT else ""), \
-            f"the record names commit {commit!r}"
-        assert len(commit) >= 7 and set(commit) <= set("0123456789abcdef")
+    elif IMPROC_COMMIT:              # a clone with changed files names "<commit>-dirty": not the commit under test
+        assert commit and len(commit) >= 7 and IMPROC_COMMIT.startswith(commit), \
+            f"the record names commit {commit!r}, not {IMPROC_COMMIT}"
+    elif commit is not None:
+        name = commit.removesuffix("-dirty")
+        assert len(name) >= 7 and set(name) <= set("0123456789abcdef"), f"the record names commit {commit!r}"
     log = "\n".join(read["run_log"]["last_lines"])
-    assert f"lmproc {IMPROC_VERSION} git {commit}" in log
+    assert f"lmproc {content['versions']['lmproc']} git {commit}" in log
 
 
 def test_verify_output(real):
@@ -287,7 +264,6 @@ def test_changed_output_is_reported(real):
     """A byte changed in a converted file: ImProc's check fails, and the server passes that on."""
     assert real.series, "no conversion to check"
     copy = os.path.join(real.root, "copy")
-    import shutil
     shutil.copytree(real.out, copy)
     victim = next(os.path.join(folder, name) for folder, _, names in os.walk(copy) for name in names
                   if name.endswith(".ome.tif"))
@@ -329,6 +305,10 @@ def test_job_goes_on_when_the_client_is_closed(real):
         return job
 
     job = real.talk(start)                       # the client and its server are closed here
+    # what lies there is of earlier runs, and is not counted as done by this one
+    counts = job["series"]
+    assert counts["verified_ok"] == 0 and counts["failed_records_total"] == 0
+    assert sum(counts["records_of_earlier_runs"].values()) == counts["to_convert"] == len(real.series)
     with open(os.path.join(real.state, job["job_id"], "job.json"), encoding="utf8") as fh:
         method = json.load(fh)["start"]["method"]
     print("start.method:", method)
@@ -342,4 +322,89 @@ def test_job_goes_on_when_the_client_is_closed(real):
     end, series = real.talk(later)               # a server started later finds the job and its result
     assert end["state"] == "finished" and end["exit_code"] == 0 and end["ok"] is True
     assert end["start"]["method"] == method
+    assert end["series"]["records_written_by_this_job"] == {"ok": len(real.series)}
+    assert end["plain_success"] is True and "later_run" not in end
     assert series["verified_ok"] == series["to_convert"] == len(real.series)
+
+
+# ------------------------------------------------- calculations: the fits and figures of the step analyse
+def path_of_a_workstation(folder):
+    """The PATH of a Windows computer that has no OpenMP library of LLVM, and another program with a library of the same name
+    instead. The MKL of ImProc's conda environment needs libomp.dll, which it finds only on the PATH. The computers of GitHub
+    have LLVM on it, so a server that forgets the folders of the environment would pass there and crash elsewhere."""
+    other = os.path.join(str(folder), "another program")
+    os.makedirs(other)
+    shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "version.dll"), os.path.join(other, "libomp.dll"))
+    return os.pathsep.join([other] + [p for p in os.environ["PATH"].split(os.pathsep) if p and not any(
+        os.path.isfile(os.path.join(p, name)) for name in ("libomp.dll", "libiomp5md.dll"))])
+
+
+@pytest.fixture(scope="module")
+def lifetime(tmp_path_factory):
+    path = path_of_a_workstation(tmp_path_factory.mktemp("path")) if sys.platform == "win32" else None
+    return Real(tmp_path_factory.mktemp("lifetime"), LIFETIME, path=path)
+
+
+def test_the_environment_can_calculate(lifetime):
+    async def work(call):
+        return await call("improc_environment")
+
+    env = lifetime.talk(work)
+    print(show(env))
+    assert env["ok"] is True and env["problems"] == [] and env["matrix_calculation_works"] is True
+
+
+def test_render_and_analyse(lifetime):
+    """The step analyse fits lifetimes and draws figures, both with matrices. Few settings of the fits, to save time."""
+    async def make(call):
+        return await call("improc_new_config", config_file=lifetime.config, sources=[lifetime.data],
+                          output_root=lifetime.out, timezone="Etc/UTC")
+
+    lifetime.talk(make)
+    with open(lifetime.config, encoding="utf8") as fh:
+        config = yaml.safe_load(fh)
+    config["analysis"] = {"output_root": None, "flim": {"fit": {
+        "models": [1], "tail_models": [1], "irf_models": ["gaussian"], "n_starts": 1, "max_starts": 1, "n_workers": 1}}}
+    with open(lifetime.config, "w", encoding="utf8") as fh:
+        yaml.safe_dump(config, fh, sort_keys=False)
+
+    async def work(call):
+        job = await ended(call, await call("improc_convert", config_file=lifetime.config,
+                                           steps="catalog,convert,render,analyse", wait_seconds=50))
+        check = await ended(call, await call("improc_verify_output", target=lifetime.out, wait_seconds=50))
+        qa = await ended(call, await call("improc_qa", config_file=lifetime.config, wait_seconds=50))
+        return job, check, qa
+
+    job, check, qa = lifetime.talk(work)
+    assert job["state"] == "finished" and job["exit_code"] == 0, job["exit_code_meaning"]
+    assert job["ok"] is True and job["plain_success"] is True and job["series"]["verified_ok"] == 1
+    made = [name for folder, _, names in os.walk(lifetime.out) if os.path.basename(folder) == "analysis" for name in names]
+    print(show(sorted(made)))
+    for end in ("__flim_fits.csv", "__flim_fit_ch1.png", "__flim_fastflim_ch1.png"):
+        assert sum(name.endswith(end) for name in made) == 1, f"no file {end} of the analysis"
+    assert check["exit_code"] == 0 and check["ok"] is True, check["exit_code_meaning"]
+    assert qa["exit_code"] == 0 and qa["ok"] is True, qa["exit_code_meaning"]
+
+
+def test_analyse_of_a_series_that_was_never_converted(tmp_path):
+    """Both versions end with exit code 0. ImProc 1.4.0 gives a warning, 1.3.1 says nothing of the series: the server finds it
+    by the same selection as ImProc."""
+    small = Real(tmp_path)
+
+    async def work(call):
+        await call("improc_new_config", config_file=small.config, sources=[small.data], output_root=small.out,
+                   timezone="Etc/UTC")
+        first = await ended(call, await call("improc_convert", config_file=small.config, steps="catalog,convert", limit=1,
+                                             wait_seconds=50))
+        series = (await call("improc_read_records", config_file=small.config, what="series_status"))["series"]
+        runs = [await ended(call, await call("improc_convert", config_file=small.config, steps="analyse",
+                                             match_base="^" + entry["out_base"].upper() + "$", wait_seconds=50))
+                for entry in series]
+        return first, series, runs
+
+    first, series, runs = small.talk(work)
+    assert first["exit_code"] == 0 and first["plain_success"] is True, first["exit_code_meaning"]
+    assert [entry["verified"] for entry in series].count(True) == 1 and len(series) > 1
+    for entry, run in zip(series, runs):
+        assert run["exit_code"] == 0 and run["plain_success"] is entry["verified"], run["exit_code_meaning"]
+        assert ("1 series that this run selected have no verified OME-TIFF" in run["exit_code_meaning"]) is not entry["verified"]

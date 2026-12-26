@@ -110,3 +110,28 @@ def test_summary_and_conversion_log_name_the_report_step(site):
     for what in ("summary", "conversion_log"):
         with pytest.raises(RecordError, match="written by the report step"):
             site.api.read_records(site.config, what)
+
+def test_stopping_a_command_is_tried_again(tmp_path, monkeypatch):
+    folder = job_folder(tmp_path, [sys.executable, "-c", "import time; time.sleep(60)"])
+    open(os.path.join(folder, "cancel"), "w").close()
+    stop, tries = _runjob.stop_tree, []
+
+    def second_time(proc):
+        tries.append(proc.pid)
+        if len(tries) > 1:
+            stop(proc)
+    monkeypatch.setattr(_runjob, "stop_tree", second_time)
+    assert _runjob.main([folder]) == 0
+    assert len(tries) >= 2 and exit_record(folder)["cancelled"] is True
+
+
+def test_the_state_of_the_tables_at_the_end_is_recorded(tmp_path):
+    work = str(tmp_path / "work")
+    os.makedirs(work)
+    before = _runjob.table_stamps(work)
+    assert set(before) == set(_runjob.RUN_TABLES) and not any(before.values())
+    table = os.path.join(work, "catalog_files.csv")
+    folder = job_folder(tmp_path, [sys.executable, "-c", f"open({table!r}, 'w').write('path')"], work_dir=work)
+    assert _runjob.main([folder]) == 0
+    after = exit_record(folder)["tables_after"]
+    assert after == _runjob.table_stamps(work) and after["catalog_files.csv"] and not after["catalog_series.csv"]

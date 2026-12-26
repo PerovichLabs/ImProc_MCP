@@ -1,0 +1,4 @@
+# in the source archive as well: what the README names, and everything the tests need
+include CITATION.cff MANIFEST.in RELEASE_NOTES_0.1.0.md SECURITY.md requirements-improc.txt server.json
+recursive-include docs *.md
+recursive-include tests *.py

@@ -3,7 +3,7 @@ import json
 import os
 import sys
 
-from . import __version__
+from . import __version__, end_by_a_fault
 
 TEMPLATE = """\
 # stand-in template
@@ -35,6 +35,8 @@ def main(argv):
             fh.write(TEMPLATE)
         return 0
     if argv and argv[0] == "verify" and len(argv) >= 2:
+        if os.environ.get("FAKE_IMPROC_FAULT") == "verify":
+            end_by_a_fault()
         target = argv[1]
         if os.path.isfile(target):
             manifests = [target]
@@ -60,9 +62,12 @@ def main(argv):
                     print(f"  MISSING  ome {rel}" + (f"  (a later run moved it to {where})" if moved else ""))
                     bad += 1
                 elif sha256(path) != digest:
-                    print(f"DIFFERS {rel}")
+                    print(f"  CHANGED  ome {rel}")
                     bad += 1
-        print(f"{bad} problems")
+        for folder in sorted(d for d, _, names in os.walk(target) if "stopped.fake" in names):         # ImProc 1.4.0
+            print(f"NOTE: a run in {folder} was stopped, or goes on. Until the same steps have run again there, to their "
+                  "end, files that it made again can be given above as CHANGED or MISSING")
+        print(f"verify: {bad} problems")
         return 1 if bad else 0
     print("usage", file=sys.stderr)
     return 2
