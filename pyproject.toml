@@ -7,7 +7,7 @@ name = "improc-mcp"
 description = "ImProc (microscope vendor files to verified OME-TIFF) as a Model Context Protocol server"
 readme = "README.md"                               # shown on PyPI as it is: only absolute links work there
 license = "Apache-2.0"                             # SPDX expression; replaces the "License ::" classifier
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Reilly J. Perovich" }]        # as in ImProc's own pyproject.toml
 requires-python = ">=3.11"
 dynamic = ["version"]

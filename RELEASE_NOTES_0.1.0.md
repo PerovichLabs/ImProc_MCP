@@ -1,7 +1,8 @@
 # ImProc MCP server 0.1.0: what it holds and what was tested
 
-This file was written before the release. The page of the release says what
-was run at the tagged commit itself.
+This file was written before the release. The server's code is that of commit
+`bf016418...` (point 9 under "Tested"); after it only documents changed, and the
+file `NOTICE` was added. The page of the release says what was run since.
 
 ## What it is
 
@@ -27,7 +28,7 @@ files, which still calls itself 1.3.1; continuous integration runs at the tag.
 Every test listed under "Tested" below that names ImProc 1.3.0 ran with the
 server as it was for ImProc 1.3.0.
 
-- The documented and tested install is a clone of ImProc at the tag with an
+- The documented install is a clone of ImProc at the tag with an
   editable install, into the environment made from ImProc's
   `environment-lmproc.yml`. Only this route puts the commit into ImProc's
   records (`run.log`, and `versions.git_commit` in each `conversion.json`).
@@ -44,12 +45,13 @@ does not provide them.
 ## Tested
 
 Points 1 and 2 ran on hosted continuous integration runners, Linux and
-Windows; points 3 to 8 on Windows workstations.
+Windows; points 3 to 9 on Windows workstations.
 
-The tested commit of the server's code is
+The code for ImProc 1.3.0 was tested at commit
 `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`
-(point 4), with ImProc 1.3.0. A later change to the code is listed here, so
-that it can be tested before a release.
+(point 4). Every later change to the code is listed here. The last of them was
+tested at commit
+`bf016418c8342fa189e8df69df83e9005dcdfe8a617679826887f3a5682e0de3` (point 9).
 
 Changes to the server's code after that commit, for ImProc 1.3.1 and, under
 "After 2e3d7437", for ImProc 1.4.0 too. They were tested at commit
@@ -500,6 +502,21 @@ Tests
      unchanged. The extension was installed without a warning and was off
      until it was switched on by hand, as in points 6 and 7.
 
+9. The same workstation, at commit
+   `bf016418c8342fa189e8df69df83e9005dcdfe8a617679826887f3a5682e0de3`, with
+   ImProc 1.4.0 from PyPI. No environment was activated, and every step passed:
+   - `improc_environment` named ImProc 1.4.0 and no problems;
+   - a run of `catalog,convert,render,analyse,report` ended with exit code 0, 7
+     of 7 series converted and analysed, and `improc_verify_output` found all
+     259 listed files unchanged. `plain_success` was false, and the answer
+     marked both reasons: a source file that ends in zeros, and two images
+     without an acquisition date;
+   - asked again about the finished run of point 8, the server gave the same
+     values, and its text now marks both reasons;
+   - the 13 tests with the real ImProc passed with 1.4.0 and with 1.3.1, both
+     from PyPI.
+   Claude Desktop was not used again at this commit.
+
 ### Found by the run with the real ImProc and corrected
 
 - On Windows the first start of a job took about 30 s. The server showed a
@@ -512,7 +529,7 @@ Tests
 
 - A path on a mapped drive letter was written into the configuration as its
   network path, and a path through a junction or link as its target. Paths
-  are now written and shown as given (made absolute and normalised); the
+  are now written and shown as given (made absolute and normalized); the
   resolved path is used only for the check against the roots.
 - A path in the `\\?\` form inside a root was refused as outside the roots.
   The prefix (also `\\?\UNC\`) is now removed before the check.
@@ -526,8 +543,8 @@ Tests
   and, on Linux, Claude Code 2.1.357 and the MCP Inspector 2.20.0 were used;
   VS Code, Cursor and the configuration file of Claude Desktop were not tried,
   and their configuration examples follow their documentation.
-- ImProc 1.4.0 as released, on a workstation, when this was written: the page
-  of the release says what was run since. Continuous integration runs with it.
+- Claude Desktop with the last changes to the code. It was used at the commit
+  of point 8; after it only what the answers say changed.
 - Windows systems where WMI process creation is forbidden by policy. It was
   simulated (point 5), and a call that WMI refuses is made by a test on
   Windows. If neither the breakaway nor the WMI start works, the job is started as a
@@ -545,10 +562,10 @@ Tests
 - `improc_convert` with the render and analyse steps, and `improc_qa` after
   them, on more than a few files: the tests use one lifetime file, on Linux
   and Windows. They were run by hand on Linux with one small file and with
-  made-up `.czi` files, and render and analyse three times with 7 series on a
-  workstation (point 7, with the `PATH` of the activated environment, and point
-  8, with nothing activated). The report step ran with the real ImProc in the two
-  runs of point 8 only; the tests run it against the stand-in.
+  made-up `.czi` files, and render and analyse four times with 7 series on a
+  workstation (point 7, with the `PATH` of the activated environment, and points
+  8 and 9, with nothing activated). The report step ran with the real ImProc in
+  the runs of points 8 and 9 only; the tests run it against the stand-in.
 - Real `.ims` and `.oif` files.
 - macOS.
 

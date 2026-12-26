@@ -6,7 +6,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for
 [ImProc](https://github.com/reillyperovich/ImProc) 1.3.1 and 1.4.0. It lets an MCP client catalogue microscope
 vendor files, convert them to verified OME-TIFF, check the outputs and read the records of a run.
 
-The server does not convert anything itself. Each tool runs ImProc's documented command line in a subprocess
+The server does not convert anything itself. It runs ImProc's documented command line in a subprocess
 (`python -m lmproc ...`, `python -m improc verify ...`), so the outputs and records are exactly those of ImProc.
 What the server reports comes from ImProc's exit code and from the records ImProc wrote:
 
@@ -15,12 +15,14 @@ What the server reports comes from ImProc's exit code and from the records ImPro
   that record is reported as `NO_RECORD`, not as converted.
 - A job that was cancelled, or that ended without an exit code, is reported as `cancelled` or `lost`.
 
-The server runs on the computer that holds the images and uses only the folders you name. The answers of its
-tools (file names, metadata, tables, log lines; no pixels) go to the client and to the model behind it:
+The server runs on the computer that holds the images, and its tools accept only paths inside the folders you name.
+Their answers (file names, metadata, log lines and tables, which can hold measurements; no pixels) go to the client
+and to the model behind it:
 [SECURITY.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/SECURITY.md) says what is read, written, started and
 shown, and is worth reading before it is used with unpublished work.
 
-By [Reilly Perovich](https://orcid.org/0009-0002-2767-9060). For publications, see [Citation](#citation).
+By [Reilly Perovich](https://orcid.org/0009-0002-2767-9060). If you use it in published work, please cite ImProc: see
+[Citation](#citation).
 
 ## Install
 
@@ -52,6 +54,8 @@ micromamba run -p <prefix> python -m pip install --no-deps -e ImProc
 micromamba run -p <prefix> python -m pip install improc-mcp==0.1.0
 ```
 
+On Linux write `ImProc/environment-lmproc.yml`, with a forward slash.
+
 `<prefix>` is the folder the environment is made in. The server is then `<prefix>\Scripts\improc-mcp.exe`
 (`<prefix>/bin/improc-mcp` on Linux), and the commands below are run as `micromamba run -p <prefix> ...`.
 
@@ -72,9 +76,9 @@ The paths in the configuration of the client change with it. `improc_environment
 `ok: true` alone does not tell, because 1.3.1 is accepted too. Before you use ImProc 1.4.0 on outputs that ImProc 1.3.1 made,
 read [After an upgrade of ImProc](#after-an-upgrade-of-improc).
 
-The clone at the tag is the route this server is tested with, and the one to use for work whose records must
-name the code that made them. ImProc 1.4.0 is also on PyPI as `improc-microscopy==1.4.0`, the same code as the
-tag: `python -m pip install --no-deps improc-microscopy==1.4.0` in the environment installs it without a clone (the file
+The clone at the tag is the route to use for work whose records must name the code that made them. ImProc 1.4.0 is also
+on PyPI as `improc-microscopy==1.4.0`, the same code as the tag:
+`python -m pip install --no-deps improc-microscopy==1.4.0` in the environment installs it without a clone (the file
 `requirements-improc.txt` of this repository names the same version, for `pip install --no-deps -r`). ImProc then cannot
 tell its commit: `run.log` reads `lmproc 1.4.0 git None` and the conversion records hold no commit (the version, 1.4.0,
 is still recorded). Use this only where that is acceptable. The conda environment is needed either way, and its file
@@ -132,7 +136,7 @@ The extension does not contain ImProc: install ImProc with its conda environment
    Extensions row, select that row instead). Drag the file onto the page, or use Advanced settings, Install Extension.
    Select Install, then confirm.
 3. Fill in two settings: the folder of the ImProc environment (for example `C:\Users\you\miniforge3\envs\lmproc`) and
-   the folders the server may read and write.
+   the folders the server may read and write: the one with your images, and a separate one for the results.
 4. **Look whether the extension is switched on, and switch it on if it is not.** On the workstation where it was tested
    it was off after each of three installations. While it is off, Claude only says that it has no such tool.
 5. Ask Claude to call `improc_environment`: the answer must hold `"ok": true`.
@@ -149,6 +153,12 @@ a list, an Owner must add the file to that list first. It does not update itself
 improc-mcp --root D:\microscopy --root E:\archive
 ```
 
+Your client runs this line for you (see [Client configuration](#client-configuration)). Typed in a terminal, it prints nothing
+and waits for a client.
+
+Every folder must exist, otherwise the server does not start. ImProc writes no results into a folder of source images, so the
+results need a folder that does not lie inside it: a second `--root`, or a subfolder of its own beside the images in one root.
+
 | Option | Environment variable | Meaning |
 |---|---|---|
 | `--root FOLDER` (repeatable) | `IMPROC_MCP_ROOTS` (separated by `;` on Windows, `:` elsewhere) | Folders the server may use. At least one is required. |
@@ -157,7 +167,7 @@ improc-mcp --root D:\microscopy --root E:\archive
 
 Every path given to a tool must be absolute and lie inside a root. The check is made after links, junctions and
 mapped drive letters are resolved, so a link that leads out of a root is refused. What the server writes into a
-configuration and shows in its answers is the path as it was given (made absolute and normalised): a mapped drive
+configuration and shows in its answers is the path as it was given (made absolute and normalized): a mapped drive
 letter stays a drive letter. On Windows the prefix `\\?\` (and `\\?\UNC\`) is accepted and removed. The paths inside a
 configuration file (`sources`, `output_root`, `work_dir`, `config_dir`) are checked the same way before ImProc is
 started. Three settings name something that ImProc only reads and that is not checked: the files `analysis_config` and
@@ -541,11 +551,11 @@ replace a test on a workstation with real data.
 
 ### Tested and not tested
 
-Earlier states of the server's code were tested on Windows workstations, the last six of them at the commits below;
-every step passed at the first two, at the fourth and at the sixth.
+The server's code was tested on Windows workstations, the last seven times at the commits below; every step passed at the
+first two, at the fourth, at the sixth and at the seventh. The code of this version is that of the seventh.
 [RELEASE_NOTES_0.1.0.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/RELEASE_NOTES_0.1.0.md) says what was
-run, and lists every later change to the server's code. A version is tagged only after its own commit has been tested
-on a workstation; the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) says what was run.
+run, and lists every change to the server's code. A version is tagged only after its code has been tested on a
+workstation; the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) says what was run.
 
 - `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`, with ImProc 1.3.0 (tag `v1.3.0`), real
   public vendor files and the MCP Python SDK client.
@@ -568,9 +578,13 @@ on a workstation; the page of the [release](https://github.com/PerovichLabs/ImPr
 - `beb92337adcf0621f4db23f2bbfdc2231e63e972a4b95a0d186dea33d27d55dd`, with ImProc 1.3.1 from PyPI and with the code of 1.4.0
   before its release: the crash did not come back, with nothing activated. The same steps ended with exit code 0 through the MCP
   Python SDK client and in Claude Desktop (20.3155.1.0), which was closed more than three minutes before the end.
+- `bf016418c8342fa189e8df69df83e9005dcdfe8a617679826887f3a5682e0de3`, with ImProc 1.4.0 from PyPI and nothing activated: a run of
+  `catalog,convert,render,analyse,report` through the MCP Python SDK client ended with exit code 0, and the tests with the real
+  ImProc passed with 1.4.0 and with 1.3.1, both from PyPI. Claude Desktop was not used again. After this commit only documents
+  changed, and the file `NOTICE` was added.
 
-Later changes concern what the answers say: the reasons for `plain_success` false, a source file that an earlier run found
-incomplete, and a run that ImProc 1.4.0 refuses in a copied archive. `plain_success` itself changed too: images that the
+What changed between the last two concerns what the answers say: the reasons for `plain_success` false, a source file that
+an earlier run found incomplete, and a run that ImProc 1.4.0 refuses in a copied archive. `plain_success` itself changed too: images that the
 catalogue of a job left out keep it `false` after a later run that makes no new catalogue; and after a run of `render` or
 `analyse` without `convert` it is no longer `true` in some cases in which a series had no verified OME-TIFF of its own. After
 any run it is `null` when a conversion record lies outside the roots and nothing else is known.
@@ -589,18 +603,31 @@ Not tested, unless the page of the release says otherwise:
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
 - macOS;
 - real `.ims` and `.oif` files through the server;
-- the steps `render` and `analyse`, beyond one lifetime file on Linux and Windows, three runs of 7 series on a workstation
-  (earlier states of the server; one started with the `PATH` of the activated environment, two with nothing activated), and one
-  small file and made-up ones on Linux; `improc_qa` after them, beyond the same files without those runs;
+- the steps `render` and `analyse`, beyond one lifetime file on Linux and Windows, four runs of 7 series on a workstation
+  (one started with the `PATH` of the activated environment, three with nothing activated), and one small file and made-up
+  ones on Linux; `improc_qa` after them, beyond the same files without those runs;
 - a conversion from a configuration that holds paths in the `\\?\` form.
 
 ## Citation
 
-The conversion and its checks are ImProc's work. If you used this server for a publication, please cite ImProc
-([doi:10.5281/zenodo.24947971](https://doi.org/10.5281/zenodo.24947971), all versions) with the version you used, and name
-this server and its version as the way ImProc was run. [CITATION.cff](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/CITATION.cff)
-holds both. ImProc and this server are by Reilly Perovich,
-[ORCID 0009-0002-2767-9060](https://orcid.org/0009-0002-2767-9060).
+The conversion and its checks are ImProc's work. If you use this server in published work, please cite ImProc, with the version
+that you used (it is in `run.log` and in each conversion record):
+
+> Perovich, R. J. (2026). *ImProc: checked, repeatable processing of light- and electron-microscopy image data*
+> (Version 1.4.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24947971
+
+This DOI covers all versions of ImProc. Please also name this server and its version as the way ImProc was run.
+[CITATION.cff](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/CITATION.cff) holds both.
+
+A preprint that describes ImProc is in preparation. Once it is public, please cite it as well as the software.
+
+If ImProc is the only analysis of your microscopy images, or the only way you made figures from them, please consider
+inviting Reilly Perovich as a co-author on your paper or other output, in addition to citing ImProc.
+
+These are requests, not conditions of the Apache License, Version 2.0
+([LICENSE](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/LICENSE), [NOTICE](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/NOTICE)).
+
+ImProc and this server are by Reilly Perovich, [ORCID 0009-0002-2767-9060](https://orcid.org/0009-0002-2767-9060).
 
 ## Versions
 
