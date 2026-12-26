@@ -157,7 +157,8 @@ Your client runs this line for you (see [Client configuration](#client-configura
 and waits for a client.
 
 Every folder must exist, otherwise the server does not start. ImProc writes no results into a folder of source images, so the
-results need a folder that does not lie inside it: a second `--root`, or a subfolder of its own beside the images in one root.
+results need a folder that does not lie inside it: a second `--root`, or a subfolder each for the images and the results in
+one root.
 
 | Option | Environment variable | Meaning |
 |---|---|---|
@@ -581,7 +582,7 @@ workstation; the page of the [release](https://github.com/PerovichLabs/ImProc_MC
 - `bf016418c8342fa189e8df69df83e9005dcdfe8a617679826887f3a5682e0de3`, with ImProc 1.4.0 from PyPI and nothing activated: a run of
   `catalog,convert,render,analyse,report` through the MCP Python SDK client ended with exit code 0, and the tests with the real
   ImProc passed with 1.4.0 and with 1.3.1, both from PyPI. Claude Desktop was not used again. After this commit only documents
-  changed, and the file `NOTICE` was added.
+  changed, and the file `NOTICE` was added to the package.
 
 What changed between the last two concerns what the answers say: the reasons for `plain_success` false, a source file that
 an earlier run found incomplete, and a run that ImProc 1.4.0 refuses in a copied archive. `plain_success` itself changed too: images that the
@@ -602,7 +603,7 @@ Not tested, unless the page of the release says otherwise:
   client, and its answer says so);
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
 - macOS;
-- real `.ims` and `.oif` files through the server;
+- the conversion of a real `.ims` file, and real `.oif` files at all;
 - the steps `render` and `analyse`, beyond one lifetime file on Linux and Windows, four runs of 7 series on a workstation
   (one started with the `PATH` of the activated environment, three with nothing activated), and one small file and made-up
   ones on Linux; `improc_qa` after them, beyond the same files without those runs;

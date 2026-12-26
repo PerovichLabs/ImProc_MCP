@@ -24,8 +24,8 @@ version: "0.1.0"
 abstract: >-
   A local Model Context Protocol (stdio) server for ImProc. It lets an MCP client check microscope vendor files,
   convert them to verified OME-TIFF with ImProc's own command line, check the outputs against their manifests and
-  read the records of a run. File access is confined to the folders named when it is started, and the exit codes
-  and failures of ImProc are passed on unchanged.
+  read the records of a run. Its tools accept only paths inside the folders named when it is started, and the exit
+  codes and failures of ImProc are passed on unchanged.
 keywords:
   - microscopy
   - OME-TIFF
