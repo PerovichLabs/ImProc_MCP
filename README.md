@@ -2,6 +2,9 @@
 
 <!-- mcp-name: io.github.PerovichLabs/improc-mcp -->
 
+> **Not released yet.** `improc-mcp` is not on PyPI, and the tag `v0.1.0` that links on this page name does not exist yet.
+> Please wait for the first [release](https://github.com/PerovichLabs/ImProc_MCP/releases) before you install the server.
+
 A [Model Context Protocol](https://modelcontextprotocol.io) server for
 [ImProc](https://github.com/reillyperovich/ImProc) 1.3.1 and 1.4.0. It lets an MCP client catalogue microscope
 vendor files, convert them to verified OME-TIFF, check the outputs and read the records of a run.
