@@ -122,7 +122,7 @@ short, so the answer then says "not verified" and why.) This arrangement was tes
 
 `improc-mcp-<version>.mcpb` on the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) installs
 this server in Claude Desktop without editing a configuration file. It is for Windows and Linux. It was tried in Claude
-Desktop on one Windows workstation, with two runs; on Linux it was tested with the MCP Python SDK client only.
+Desktop on one Windows workstation, with three runs; on Linux it was tested with the MCP Python SDK client only.
 
 The extension does not contain ImProc: install ImProc with its conda environment first (see
 [Install](#install)). `improc-mcp` itself need not be installed in that environment.
@@ -134,7 +134,7 @@ The extension does not contain ImProc: install ImProc with its conda environment
 3. Fill in two settings: the folder of the ImProc environment (for example `C:\Users\you\miniforge3\envs\lmproc`) and
    the folders the server may read and write.
 4. **Look whether the extension is switched on, and switch it on if it is not.** On the workstation where it was tested
-   it was off after the installation. While it is off, Claude only says that it has no such tool.
+   it was off after each of three installations. While it is off, Claude only says that it has no such tool.
 5. Ask Claude to call `improc_environment`: the answer must hold `"ok": true`.
 
 Installing it needs an internet connection, and a later start can need it too: the Python packages of the server come
@@ -294,8 +294,8 @@ The answer about a catalogue or conversion counts the series by the status of th
   `records_written_by_this_job` says how many records are new.
 - **After a later run on the same `work_dir`** the records of both are the same files. The answer about the earlier job
   then holds `later_run`, its counts are those of now, and the `plain_success` of a job with exit code 0 is `null` (not
-  known any more), or `false` when the job's own console output holds a warning that counts. Its exit code and its lines of the console
-  and of `run.log` stay its own; when no line of `run.log` is known to be of the job, because the file was removed or
+  known any more). It is `false` when the job's own console output holds a warning that counts, or when its own catalogue
+  left images out and no later run has made a new one. Its exit code and its lines of the console and of `run.log` stay its own; when no line of `run.log` is known to be of the job, because the file was removed or
   replaced since, `run_log_note` says so. A later job that ran nothing does not count.
 - When the console output or `run.log` cannot be read, `console_note` or `run_log_note` says why; the state, the exit code
   and the counts stay as they are. What only the console output can say is then missing: the `warnings`, the line behind
@@ -349,7 +349,9 @@ operating system ended, the answer says that this is not a result.
 `improc_qa` with ImProc 1.3.1 reads only the status in the records: exit code 0 does not say that every OME-TIFF and figure is
 there, or that an analysis is of the present image. ImProc 1.4.0 looks at that too.
 
-With exit code 1 ImProc says in its last line which steps failed. `exit_code_meaning` repeats that line behind `ImProc says:`.
+With exit code 1 ImProc says in its last line which steps failed. `exit_code_meaning` repeats that line behind `ImProc says:`,
+and before it the line `STOPPED:` with which ImProc 1.4.0 refuses a run without the catalogue step in an archive that was copied
+or moved.
 
 ### Incomplete and marked source files
 
@@ -385,12 +387,16 @@ ImProc makes no image, figure or table of a series that has no verified OME-TIFF
 of `render` or `analyse` without `convert` therefore ends with exit code 0 when such series were left out; the answer says so,
 and `plain_success` is `false`.
 
+When `plain_success` is `false` beside exit code 0, `exit_code_meaning` gives every reason that the answer holds, each behind
+the words `NOT A PLAIN SUCCESS` and with the key that has the details.
+
 `plain_success` is true only for exit code 0 without all of the following: a warning in the console output of the job (but for
 the one about Java memory); a source file that is incomplete or marked; a record with a warning; a record of which the OME-TIFF
-is missing; a series without a verified OME-TIFF in a run of `render` or `analyse` without `convert`; and an image that the
-catalogue step of this run left out and that the next section marks with **0**. It is `null` (not known) after a
-later run on the same `work_dir`, when a conversion record could not be read (`RECORD_UNREADABLE`) and when the console
-output could not be read, unless something else shows already that the run was no plain success. A run without the catalogue
+is missing; a series without a verified OME-TIFF in a run of `render` or `analyse` without `convert`; an image that the
+catalogue step of this run left out and that the next section marks with **0**; and a table of what that step left out which
+cannot be read (`not_taken_in_unknown`). It is `null` (not known) after a
+later run on the same `work_dir`, when a conversion record (`RECORD_UNREADABLE`), the table of the series or that of the checked
+source files (`series.unknown`) could not be read, and when the console output could not be read, unless something else shows already that the run was no plain success. A run without the catalogue
 step (`steps="convert"`) does not repeat what an earlier catalogue left out, except `series_with_too_long_paths`;
 `improc_read_records` (`what=overview`) names all of it.
 
@@ -469,6 +475,12 @@ ImProc 1.4.0 can go on with outputs that ImProc 1.3.1 made. What changes is in i
   source files (`unreadable_source_files`) and then no longer names the images that were made from them.
 - A series can get another status, and a run another exit code, because the newer version finds more. The server passes
   this on; the texts under `meaning` name the version where it matters.
+- In an archive that was copied or moved, or after `output_root` was changed to a folder that does not hold the images, begin
+  with the catalogue step (the default steps have it), with the source files in the folders that `sources` names. Without the
+  source files that step writes an empty catalogue, and the earlier one goes to `_superseded` in `work_dir`. The catalogue
+  holds the full paths of the images: without the catalogue step ImProc 1.3.1 works in the folders of the original, and ImProc
+  1.4.0 refuses `convert`, `render` and `analyse` with exit code 1. Neither version refuses `report` alone: its tables then
+  describe the images of the original.
 - A configuration written with ImProc 1.4.0 holds the setting `convert.on_suspect_source`. ImProc 1.3.1 does not know it
   and refuses the configuration with exit code 2.
 
@@ -527,8 +539,8 @@ hosted runner; they do not replace a test on a workstation with real data.
 
 ### Tested and not tested
 
-Earlier states of the server's code were tested on Windows workstations, the last five of them at the commits below;
-every step passed at the first two and at the fourth.
+Earlier states of the server's code were tested on Windows workstations, the last six of them at the commits below;
+every step passed at the first two, at the fourth and at the sixth.
 [RELEASE_NOTES_0.1.0.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/RELEASE_NOTES_0.1.0.md) says what was
 run, and lists every later change to the server's code. A version is tagged only after its own commit has been tested
 on a workstation; the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) says what was run.
@@ -551,9 +563,14 @@ on a workstation; the page of the [release](https://github.com/PerovichLabs/ImPr
   before its release: conversions, the server's tests and a start that Windows Management Instrumentation refuses passed. A run
   of `catalog,convert,render,analyse` started in Claude Desktop (20.3155.1.0) went on when it was closed, and then crashed in
   `analyse`: the environment of ImProc was not activated, and its NumPy did not find a library (see "Client configuration").
+- `beb92337adcf0621f4db23f2bbfdc2231e63e972a4b95a0d186dea33d27d55dd`, with ImProc 1.3.1 from PyPI and with the code of 1.4.0
+  before its release: the crash did not come back, with nothing activated. The same steps ended with exit code 0 through the MCP
+  Python SDK client and in Claude Desktop (20.3155.1.0), which was closed more than three minutes before the end.
 
-Later changes: the `PATH` with which the server starts ImProc on Windows, the calculation in `improc_environment`, and what is
-said of a run or check that crashed. A test with the real ImProc that crashed in the same way on a hosted runner passes now.
+Later changes concern what the answers say: the reasons for `plain_success` false, a source file that was incomplete when it was
+last checked, and a run that ImProc 1.4.0 refuses in a copied archive. `plain_success` itself changed in two cases: images that
+the catalogue of a job left out keep it `false` after a later run that makes no new catalogue, and it is `false` when `analyse`
+of ImProc 1.3.1 with `match`, `match_base` or `limit` leaves out a series that was never converted.
 
 With Claude Code 2.1.357 on Linux, conversions, a cut source file, a file that ends in zeros and a folder outside the
 roots were tried with two models; each time the model reported what the server had answered.
@@ -569,9 +586,9 @@ Not tested, unless the page of the release says otherwise:
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
 - macOS;
 - real `.ims` and `.oif` files through the server;
-- the steps `render` and `analyse`, beyond one lifetime file on Linux and Windows, one run of 7 series on a workstation (an
-  earlier state of the server, started with the `PATH` of the activated environment), and one small file and made-up ones on
-  Linux; `improc_qa` after them, beyond the same files without that run;
+- the steps `render` and `analyse`, beyond one lifetime file on Linux and Windows, three runs of 7 series on a workstation
+  (earlier states of the server; one started with the `PATH` of the activated environment, two with nothing activated), and one
+  small file and made-up ones on Linux; `improc_qa` after them, beyond the same files without those runs;
 - a conversion from a configuration that holds paths in the `\\?\` form.
 
 ## Citation

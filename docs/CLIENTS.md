@@ -23,7 +23,7 @@ What was also tried with this server says so.
 ## Claude Desktop (Windows, macOS, Linux)
 
 *Tried with versions 19.56994.1.0 and 20.3155.1.0 on Windows, with the extension file ([README](../README.md), "Claude Desktop
-extension"): two runs, which went on after Claude Desktop was closed. The second then crashed in the step `analyse`, for a fault
+extension"): three runs, which went on after Claude Desktop was closed. The second then crashed in the step `analyse`, for a fault
 of this server that is corrected since. The way with the configuration file, below, was not tried, nor was macOS or Linux.*
 
 Open Settings, Developer, Edit Config, or open the file:

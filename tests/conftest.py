@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -55,6 +56,49 @@ class Site:
                 for key, value in extra.items():
                     fh.write(f"{key}: {json.dumps(value)}\n")
         return self.config
+
+
+# what an answer can hold beside exit code 0 that makes plain_success false. "warnings" is no such key, for some of its lines
+# count for nothing or stand under source_check too: test_improc_140.py says when they count
+REASONS = ("series_without_a_date", "source_files_without_pixel_data", "source_files_taken_for_thumbnails",
+           "series_with_too_long_paths")
+# how the reasons begin that have no key of their own, or one that can hold other things as well
+BEGINNINGS = (r"LEFT OUT BY THE CATALOGUE, ", r"OUTPUT MISSING: of ", r"ImProc gave \d+ warning",
+              r"(ImProc left out series of this run that|\d+ series( that this run selected)?) have no verified OME-TIFF \(see ")
+
+
+def check_reasons(out):
+    """In every answer about a job: exit_code_meaning names each reason for plain_success false behind the same mark, and the
+    mark stands nowhere else. A reader takes a finding without it for no reason."""
+    text = out["exit_code_meaning"]
+    first, *marked = text.split("NOT A PLAIN SUCCESS: ")
+    if out["ok"] and any(key in out for key in REASONS):
+        assert out["plain_success"] is False, text
+    if not (out["ok"] and out.get("plain_success") is False):
+        assert not marked, text
+        return
+    keys = [key for key in REASONS if key in out]
+    if "later_run" not in out:
+        keys += ["source_check." + key for key in out.get("source_check", {}) if key != "note"]
+    if "not_taken_in_unknown" in out:
+        keys.append("not_taken_in_unknown")
+    assert marked, text
+    for key in keys:
+        assert any(f"(see {key})" in part for part in marked) and f"(see {key})" not in first, (key, text)
+    for begin in BEGINNINGS:                                    # each one that is there stands right behind the mark
+        assert len(re.findall(begin, text)) == sum(1 for part in marked if re.match(begin, part)), (begin, text)
+
+
+@pytest.fixture(autouse=True)
+def reasons_are_marked(monkeypatch):
+    """Every test that asks for a job checks this too."""
+    describe = Api._describe
+
+    def checked(self, job, tail_lines):
+        out = describe(self, job, tail_lines)
+        check_reasons(out)
+        return out
+    monkeypatch.setattr(Api, "_describe", checked)
 
 
 @pytest.fixture

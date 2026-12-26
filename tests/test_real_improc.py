@@ -426,3 +426,27 @@ def test_render_and_analyse(lifetime):
         assert sum(name.endswith(end) for name in made) == 1, f"no file {end} of the analysis"
     assert check["exit_code"] == 0 and check["ok"] is True, check["exit_code_meaning"]
     assert qa["exit_code"] == 0 and qa["ok"] is True, qa["exit_code_meaning"]
+
+
+def test_analyse_of_a_series_that_was_never_converted(tmp_path):
+    """Both versions end with exit code 0. ImProc 1.4.0 gives a warning, 1.3.1 says nothing of the series: the server finds it
+    by the same selection as ImProc."""
+    small = Real(tmp_path)
+
+    async def work(call):
+        await call("improc_new_config", config_file=small.config, sources=[small.data], output_root=small.out,
+                   timezone="Etc/UTC")
+        first = await ended(call, await call("improc_convert", config_file=small.config, steps="catalog,convert", limit=1,
+                                             wait_seconds=50))
+        series = (await call("improc_read_records", config_file=small.config, what="series_status"))["series"]
+        runs = [await ended(call, await call("improc_convert", config_file=small.config, steps="analyse",
+                                             match_base="^" + entry["out_base"].upper() + "$", wait_seconds=50))
+                for entry in series]
+        return first, series, runs
+
+    first, series, runs = small.talk(work)
+    assert first["exit_code"] == 0 and first["plain_success"] is True, first["exit_code_meaning"]
+    assert [entry["verified"] for entry in series].count(True) == 1 and len(series) > 1
+    for entry, run in zip(series, runs):
+        assert run["exit_code"] == 0 and run["plain_success"] is entry["verified"], run["exit_code_meaning"]
+        assert ("1 series that this run selected have no verified OME-TIFF" in run["exit_code_meaning"]) is not entry["verified"]

@@ -148,6 +148,8 @@ NO_REASON = ("the process ended with exit code 1, and ImProc gave no reason for 
 # ImProc stopped itself, and then writes its manifests without a line about them
 OWN_ERROR = "FATAL: run stopped by an exception"
 OWN_STOP = "catalog stopped: "
+# ImProc 1.4.0 refuses some runs before it does anything: why, and what to do, stands in this line and not in its last one
+STOP_LINE = re.compile(r"(\[[^]]*\] )?(STOPPED: .*)")
 WINDOWS_STOPS = {0xC000013A: "Ctrl+C, or its console was closed", 0x40010004: "for example at the end of the Windows session"}
 RUN_ENDED = (". The run counts as failed{manifest}. A series whose record says ok is converted and verified all "
              "the same. What to do: the last lines of console_tail and run_log_tail say how far the run came; call "
@@ -168,7 +170,10 @@ STEP_WARNS = re.compile(r"(\[[^]]*\] )*WARNING( [a-z]+)?: ")                  # 
 HEAP_MAY_FAIL = "Series of this file may fail with java.lang.OutOfMemoryError"      # none did, if the exit code is 0
 # lines about a source file; not said again in exit_code_meaning when source_check names the file
 IN_THE_RECORDS = ("Compare the file with the one that the microscope saved", "It is converted all the same")
-WARNED = (". NOT A PLAIN SUCCESS: ImProc gave {n} warning(s), which the exit code does not count (see warnings{others}): images, "
+# Each reason for which plain_success is false beside exit code 0 stands in exit_code_meaning behind this mark, with its key.
+# What stands there without the mark is read as if it were no reason
+NOT_PLAIN = ". NOT A PLAIN SUCCESS: "
+WARNED = (NOT_PLAIN + "ImProc gave {n} warning(s), which the exit code does not count (see warnings{others}): images, "
           "figures or tables of this run or of an earlier one can be wrong or not there. Pass on what the lines say, and "
           "what to do about it")
 OTHER_LINES = ("; of its {total} lines the others are told under source_check, or say that the Java heap can run out, which did "
@@ -180,8 +185,13 @@ CUT_LINES = ("a line with [...] is shortened, and names are missing in it: impro
 # ImProc 1.3.1 and 1.4.0 say so:
 LEFT_OUT = ("NOT rendered because their conversion is not verified", "render: no projection for ", "render: no PNG of ",
             ": not-verified (conversion status ")
-NOTHING_MADE = (". NOT A PLAIN SUCCESS: {which}: there is no current PNG, figure or table of them, and the exit code does not "
+NOTHING_MADE = (NOT_PLAIN + "{which}: there is no current PNG, figure or table of them, and the exit code does not "
                 "say so")
+LEFT_OUT_UNKNOWN = NOT_PLAIN + "what the catalogue left out is not known: a table cannot be read (see not_taken_in_unknown)"
+# what source_check names beside exit code 0 when no run converted it, for example of an earlier run
+CHECK_REASONS = {"incomplete": "{n} source file(s) were incomplete when a run with convert last checked them",
+                 "refused_suspect": "{n} source file(s) were refused because they may be incomplete",
+                 "unknown": "the result of ImProc's check of the source files cannot be read"}
 # the command did not come to its files: Python or Java did not start, or a part of ImProc is missing
 NOT_STARTED = re.compile(r"Fatal Python error|Error occurred during initialization of VM|.*: No module named |"
                          r"(ImportError|ModuleNotFoundError|SyntaxError)\b")
@@ -274,6 +284,15 @@ def ran_nothing(job: dict) -> bool:
     """Whether a job that has ended had changed nothing: ImProc refused to start, or its command was never started."""
     return job["state"] == FINISHED and (job["exit_code"] == 2 or any(
         text in job.get("error", "") for text in ("nothing was run", "could not be started")))
+
+
+def selected(entries: list, command: list) -> list:
+    """The series that a run took by --match, --match-base and --limit, chosen as ImProc does (select_todo in lmproc/cli.py)."""
+    value = {name: command[command.index(name) + 1] for name in ("--match", "--match-base", "--limit") if name in command}
+    for name, key in (("--match", "source"), ("--match-base", "out_base")):
+        if name in value:
+            entries = [e for e in entries if re.search(value[name], e[key] or "", re.I)]
+    return entries[:int(value.get("--limit", 0)) or None]                    # 0 = no limit
 
 
 def middle_out(text: str, most: int = 1500) -> str:
@@ -476,7 +495,8 @@ class Api:
         if kind in PIPELINE_KINDS and state == FINISHED and code == 1:
             why = [line[line.index("exit code 1: "):] for line in self._said(job, "exit code 1: ") or ()]
             if why:
-                out["exit_code_meaning"] += ". ImProc says: " + middle_out("; ".join(why[-2:]))
+                stop = [found[2] for found in map(STOP_LINE.match, self._said(job, "STOPPED: ") or ()) if found]
+                out["exit_code_meaning"] += ". ImProc says: " + "; ".join(middle_out(line) for line in stop[-1:] + why[-2:])
             elif self._no_reason(job):
                 out["exit_code_meaning"] = self._no_reason(job) + self._after_a_crash(job, forced)
         if kind in PIPELINE_KINDS and job.get("work_dir"):
@@ -540,6 +560,8 @@ class Api:
         total, said = len(said), [line for line in said if HEAP_MAY_FAIL not in line]
         if not out["ok"] or not said:
             return
+        if out["plain_success"] is None and "not_taken_in_unknown" in out:       # no reason as long as the value was null
+            out["exit_code_meaning"] += LEFT_OUT_UNKNOWN
         out["plain_success"] = False
         if "later_run" not in out:           # what source_check says already of a file or series is not said again
             check = out.get("source_check", {})
@@ -763,22 +785,27 @@ class Api:
                 if said or any(e["status"] == records.SUSPECT_REFUSED for e in mine):
                     out["exit_code_meaning"] += (". SOURCE REFUSED: " + records.MEANINGS[records.SUSPECT_REFUSED]
                                                  + " (see source_check.refused_suspect)")
-            for key in ("to_look_at", "converted_with_a_warning"):
+            for key in ("to_look_at", "converted_with_a_warning", "incomplete", "refused_suspect", "unknown"):
                 if key in check and out["ok"] and not stale:
-                    out["exit_code_meaning"] += (". NOT A PLAIN SUCCESS: " + check[key]["meaning"]
-                                                 + f" (see source_check.{key})")
+                    n = check[key].get("source_files_total") if key != "unknown" else None
+                    why = CHECK_REASONS[key].format(n=n) if key in CHECK_REASONS else check[key]["meaning"]
+                    out["exit_code_meaning"] += f"{NOT_PLAIN}{why} (see source_check.{key})"
             absent = sum(1 for e in entries if e["status"] == records.OUTPUT_MISSING)
             if absent and state == FINISHED and code in (0, 1) and not stale:
-                out["exit_code_meaning"] += (f". OUTPUT MISSING: of {absent} series the record says ok and the OME-TIFF is not "
-                                             "there (see series.failed_records, status OUTPUT_MISSING)")
+                out["exit_code_meaning"] += (NOT_PLAIN if code == 0 else ". ") + (
+                    f"OUTPUT MISSING: of {absent} series the record says ok and the OME-TIFF is not there (see "
+                    "series.failed_records, status OUTPUT_MISSING)")
             # of the job, not of a later one: null = not known any more, or not known while a record cannot be read (it can
             # hold any status, also a mark of the source file)
             unread = any(e["status"] == records.UNREADABLE for e in counted)
             left = 0
             if {"render", "analyse", "analyze"} & set(steps) and not converts and out["ok"] and not stale:
-                if {"--match", "--match-base", "--limit"} & set(job["command"]):      # which series: only the lines say it
+                if {"--match", "--match-base", "--limit"} & set(job["command"]):
                     left = sum(len(self._said(job, text) or ()) for text in LEFT_OUT)
                     which = "ImProc left out series of this run that have no verified OME-TIFF (see console_tail)"
+                    if not left:         # analyse of ImProc 1.3.1 has no line about a series that was never converted
+                        left = sum(1 for e in selected(entries, job["command"]) if e["status"] == records.NO_RECORD)
+                        which = f"{left} series that this run selected have no verified OME-TIFF (see series)"
                 else:
                     left = sum(1 for e in entries if e["status"] not in (
                         records.VERIFIED, records.OUTPUT_MISSING, records.UNREADABLE, records.OUTSIDE))
@@ -788,10 +815,17 @@ class Api:
             wrong = bool(check or absent or left)
             out["plain_success"] = None if out["ok"] and (stale or unread and not wrong) else out["ok"] and not wrong
 
-        try:
-            found = records.not_taken_in(work, own, too_long=not stale and state != RUNNING)
-        except records.RecordError as err:
-            found = {"not_taken_in_unknown": str(err)}
+        too_long = not stale and state != RUNNING
+        while True:
+            try:
+                found = records.not_taken_in(work, own, too_long=too_long)
+            except records.RecordError as err:
+                found = {"not_taken_in_unknown": str(err)}
+            seen = table_stamps(work)
+            same = [name for name in own if seen[name] == now[name]]
+            if same == own and (not too_long or seen["catalog_series.csv"] == now["catalog_series.csv"]):
+                break
+            own, too_long = same, False             # a later run has written its own meanwhile: that says nothing of this job
         out.update(found)
         # images that are not converted although exit code 0 can stand beside them
         missed = [(n, what, key) for n, what, key in (
@@ -803,14 +837,16 @@ class Api:
              "source file(s) taken for thumbnails", "source_files_taken_for_thumbnails"),
             (found.get("series_with_too_long_paths", {}).get("series_total", 0) if code == 0 else 0,     # not selected
              "series with too long output paths", "series_with_too_long_paths")) if n]
-        if missed or "not_taken_in_unknown" in found:
-            if out.get("plain_success") or missed and out["ok"] and not stale:      # known, whatever a record holds
-                out["plain_success"] = False
+        if missed and out["ok"]:      # known from the tables of this job, whatever a record holds and also after a later run
+            out["plain_success"] = False
+        if "not_taken_in_unknown" in found and out["ok"] and out["plain_success"] is not None:
+            out["plain_success"] = False
+            out["exit_code_meaning"] += LEFT_OUT_UNKNOWN
         if missed and state == FINISHED and code in (0, 1):
             nothing_else = code == 1 and out.get("series", {}).get("to_convert") == 0
             out["exit_code_meaning"] += (
-                (". LEFT OUT BY THE CATALOGUE, and there was nothing else to convert: " if nothing_else else
-                 ". LEFT OUT BY THE CATALOGUE, which the exit code does not say: ")
+                (NOT_PLAIN if code == 0 else ". ") + "LEFT OUT BY THE CATALOGUE, "
+                + ("and there was nothing else to convert: " if nothing_else else "which the exit code does not say: ")
                 + "; ".join(f"{n} {what} (see {key})" for n, what, key in missed))
         if state == FINISHED and code == 1:
             for key, files, text, advice in (

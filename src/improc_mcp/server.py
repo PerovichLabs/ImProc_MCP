@@ -26,23 +26,23 @@ from .roots import OutsideRoots, Roots
 
 # Claude Code passes on the first 2,048 characters of this text and of the description of each tool, and no more.
 INSTRUCTIONS = f"""\
-This server runs ImProc {" or ".join(IMPROC_VERSIONS)} (microscope vendor files to verified OME-TIFF) through ImProc's \
-own command line and reads its records.
+This server runs ImProc {" or ".join(IMPROC_VERSIONS)} (microscope vendor files to verified OME-TIFF) through its \
+command line and reads its records.
 
 Order: improc_environment -> improc_check_sources (optional) -> improc_new_config (or an existing file) -> \
 improc_catalog -> improc_convert -> improc_job_result until the job has ended -> improc_read_records -> \
-improc_verify_output. A conversion takes minutes to hours: ask again later while "state" is "running". All paths are \
+improc_verify_output. A conversion can take hours: ask again later while "state" is "running". All paths are \
 absolute, inside the roots.
 
-Rules for reporting to a person:
+Reporting to a person:
 - Give exit_code and exit_code_meaning as returned. "ok" is true only for exit code 0; any other code, a cancelled or \
 a lost run is no success, not even a partial one.
 - A series is converted only if its record has status "ok" (verified: true). A file without it does not count.
-- "plain_success": false with exit code 0: say why. source_check.to_look_at = planes can be missing or wrong although \
-the status is ok: name the files, to be compared with those the microscope saved. "warnings" = pass on what ImProc \
-warns of and advises; it can be about images of an earlier run.
-- REFUSED_INCOMPLETE_SOURCE, source_check.incomplete = the source file is cut short and must be copied again. It is no \
-crash; do not advise running it again unchanged.
+- "plain_success": false with exit code 0: every NOT A PLAIN SUCCESS in exit_code_meaning is a reason; give all. \
+source_check.to_look_at = planes can be missing or wrong although the status is ok: name the files, to compare with \
+those the microscope saved. "warnings": pass them on, with the advice; they can be about images of an earlier run.
+- REFUSED_INCOMPLETE_SOURCE, source_check.incomplete = the source file was cut short: copy it again, unless done since. \
+No crash; do not advise a new run without that.
 - Name what the catalogue left out, for it is in no count: unreadable_source_files, folders_not_read, \
 source_files_without_pixel_data, source_files_taken_for_thumbnails, series_without_a_date, series_with_too_long_paths, \
 series_left_out; of files_left_out the images in formats ImProc does not take.

@@ -26,7 +26,8 @@ says so) and "WARNED" (converted, with a warning of the second decoder in the re
 zeros or was not closed is refused when convert.on_suspect_source is "refuse"; and the configuration key fake_warnings holds
 the lines that the convert step gives as "WARNING convert: ...". The outcome "not checked" of a source file comes with a warning
 that its record does not hold when the file was converted before. The step render makes nothing and names the series that
-have no verified output, in the words of both versions.
+have no verified output, in the words of both versions. With FAKE_IMPROC_VERSION=1.4.0 a run without the catalogue step stops
+before it does anything when the catalogue names folders outside output_root.
 
 With FAKE_IMPROC_FAULT in the environment the process ends in the step analyse, which makes nothing otherwise: "analyse", it
 crashes, after a line of ImProc 1.4.0 about an earlier run; "java" and "java memory", Java ends it; "taskkill", it ends with
@@ -464,6 +465,18 @@ def main(argv):
     steps = args.steps.split(",")
     log(work, f"run: steps {args.steps}, jobs {args.jobs}")
     code = said = 0
+    if "catalog" not in steps and set(steps) & {"convert", "render", "analyse"} and os.environ.get("FAKE_IMPROC_VERSION") == "1.4.0":
+        todo = [r for r in selected(work, args) if r["action"] == "convert"]
+        other = [r["out_folder"] for r in todo if not r["out_folder"].startswith(cfg["output_root"] + os.sep)]
+        if other:
+            log(work, f"STOPPED: the catalogue in {work} gives {os.path.dirname(other[0])} as the place of converted images, and that is "
+                      f"not in output_root ({cfg['output_root']}): the archive was copied or moved, or output_root was changed, since "
+                      f"catalog ran. The steps {', '.join(steps)} would work in that other folder. Nothing was done. Run all steps, or "
+                      "catalog before these steps, with the source files in the folders that 'sources' names (without them catalog "
+                      "finds no image)")
+            log(work, f"exit code 1: failed or not verified: catalogue_of_another_place {len(todo)}; see run.log and the step tables in "
+                      "<work_dir>/reports")
+            return 1
     if "catalog" in steps:
         code = 1 if catalog(cfg, work) else 0
     if "convert" in steps:

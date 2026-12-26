@@ -44,10 +44,10 @@ jobs:
         improc:
           - version: "1.3.1"
             ref: v1.3.1
-          # The code of 1.4.0 at a commit of ImProc's branch "staging", before a tag v1.4.0 exists. It still calls
-          # itself 1.3.1. When the tag is there, it belongs here in place of the commit.
+          # The code of 1.4.0 at a commit of ImProc's branch "staging", before a tag v1.4.0 exists. When the tag is
+          # there, it belongs here in place of the commit.
           - version: "1.4.0"
-            ref: 339616646e11aeae1f7e556bdfe558eeced92dc4
+            ref: b5608353e9604a9effb3ae9d8afdbb1b96fa409e
     env:
       PYTHONUTF8: "1"
       IMPROC_REF: ${{ matrix.improc.ref }}
@@ -87,6 +87,7 @@ jobs:
         run: |
           "$IMPROC_MCP_REAL_SERVER" --version
           "$LMPROC_PYTHON" -m lmproc --help > /dev/null
+          "$LMPROC_PYTHON" -c "import improc; v = improc.__version__; print('ImProc', v); assert v == '${{ matrix.improc.version }}'"
       - name: Tests with the real ImProc
         shell: bash
         run: |

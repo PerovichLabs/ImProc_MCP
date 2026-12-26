@@ -156,6 +156,13 @@ def test_figures_of_series_that_are_not_converted(site, monkeypatch, version):
         assert run["plain_success"] is False and "ImProc left out series of this run" in run["exit_code_meaning"], part
     good = site.api.convert(site.config, steps="render", limit=1, wait_seconds=WAIT)
     assert good["plain_success"] is True and "NOT A PLAIN SUCCESS" not in good["exit_code_meaning"]
+    # analyse of ImProc 1.3.1 has no line about a series that was never converted (the stand-in has none for both versions):
+    # the selection is then repeated as ImProc makes it, without regard to case and with the limit last
+    for part, n in (({"match": "B[.]FAKE$"}, 1), ({"match_base": "b_S1"}, 1), ({"match": "fake", "limit": 3}, 1),
+                    ({"match": "fake", "limit": 1}, 0), ({"match": "a.fake", "match_base": "_s1$"}, 0)):
+        run = site.api.convert(site.config, steps="analyse", wait_seconds=WAIT, **part)
+        assert run["exit_code"] == 0 and run["plain_success"] is not bool(n), part
+        assert (f"{n} series that this run selected have no verified OME-TIFF (see series)" in run["exit_code_meaning"]) is bool(n)
 
 
 def test_a_console_that_cannot_be_read_leaves_the_success_open(site, monkeypatch):
@@ -339,6 +346,24 @@ def test_series_with_too_long_paths(site):
     assert other["exit_code"] == 0 and other["plain_success"] is False
     assert "which the exit code does not say: 1 series with too long output paths" in other["exit_code_meaning"]
     assert site.api.read_records(site.config)["series_with_too_long_paths"]["series_total"] == 1
+
+
+def test_a_copied_archive_without_a_catalogue_of_its_own(site, monkeypatch):
+    """ImProc 1.4.0 stops before it does anything. Why, and what to do, stands in a line of its own, not in its last one."""
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.0")
+    site.source("a", ["s1"])
+    site.configure()
+    assert site.api.convert(site.config, wait_seconds=WAIT)["ok"]
+    copy, config = os.path.join(site.root, "copy"), os.path.join(site.root, "copy.yaml")
+    shutil.copytree(site.out, copy)
+    site.api.new_config(config, [site.data], copy, "Etc/UTC")
+    run = site.api.convert(config, steps="render", wait_seconds=WAIT)
+    assert run["exit_code"] == 1 and run["plain_success"] is False and run["series"]["verified_ok"] == 1
+    said = run["exit_code_meaning"].split(". ImProc says: STOPPED: the catalogue in ")[1]
+    assert "Nothing was done. Run all steps, or catalog before these steps, with the source files in the folders" in said
+    assert "(without them catalog finds no image); exit code 1: failed or not verified: " in said
+    assert "catalogue_of_another_place 1" in said
+    assert site.api.convert(config, steps="catalog,render", wait_seconds=WAIT)["plain_success"] is True
 
 
 def test_the_reason_of_a_refused_file_keeps_its_end(site):

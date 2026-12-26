@@ -22,7 +22,8 @@ The server is for ImProc 1.3.1 (tag `v1.3.1`; on PyPI as
 `improc-microscopy==1.3.1`) and for ImProc 1.4.0. What was run with 1.4.0
 before its release ran with its code at commit
 `339616646e11aeae1f7e556bdfe558eeced92dc4` of ImProc or at one with the same
-files, which still calls itself 1.3.1. Every test listed under "Tested" below
+files, which still calls itself 1.3.1; continuous integration now runs with
+`b5608353e9604a9effb3ae9d8afdbb1b96fa409e`, which calls itself 1.4.0. Every test listed under "Tested" below
 that names ImProc 1.3.0 ran with the server as it was for ImProc 1.3.0.
 
 - The documented and tested install is a clone of ImProc at the tag with an
@@ -42,7 +43,7 @@ does not provide them.
 ## Tested
 
 Points 1 and 2 ran on hosted continuous integration runners, Linux and
-Windows; points 3 to 7 on Windows workstations.
+Windows; points 3 to 8 on Windows workstations.
 
 The tested commit of the server's code is
 `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`
@@ -54,7 +55,7 @@ Changes to the server's code after that commit, for ImProc 1.3.1 and, under
 `38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800` on two
 Windows workstations with the Python code of ImProc 1.3.1 (every step
 passed), except those under "After 38e30f01", "After 075df14d", "After
-2e3d7437" and "After 9aecd0b8" below:
+2e3d7437", "After 9aecd0b8" and "After beb92337" below:
 
 - `__init__.py`: the server is for ImProc 1.3.1. `improc_environment` reports
   another version as a problem; the server does not refuse it.
@@ -72,6 +73,35 @@ passed), except those under "After 38e30f01", "After 075df14d", "After
 - New tool `improc_check_sources`
   (`python -m lmproc.tools.check_sources <paths> [--counts]`, reads only).
 - `server.py`: the tool descriptions and the instructions say the above.
+
+After beb92337, the state that point 8 tested. How a job is started, what
+`PATH` it gets and how files are opened did not change; the texts of answers
+did, and `plain_success` in two cases:
+
+- `exit_code_meaning` gives each reason for `plain_success` false beside exit
+  code 0 behind `NOT A PLAIN SUCCESS`. Before, some stood there without these
+  words (what the catalogue left out, an OME-TIFF that is gone) and some not at
+  all (a source file that an earlier run refused, a table that cannot be read).
+  In the test of point 8 the assistant named the two images without a date and
+  said that they were no reason. The instructions of the server say the same.
+- `plain_success` of a job whose own catalogue left images out stays false after
+  a later run that did not make a new catalogue. Before, it became `null`,
+  although the answer still named the images.
+- `plain_success` is false when `analyse` of ImProc 1.3.1, with `match`,
+  `match_base` or `limit` and without `convert`, leaves out a series that was
+  never converted. That version prints no line about it, and the answer said
+  true. ImProc 1.4.0 gives a warning.
+- A source file that an earlier run found incomplete is said to have been
+  incomplete at its last check, not to be so now: it can have been copied again
+  since, and only a run with `convert` looks at it.
+- What a later run leaves out is not taken for that of this job when the later
+  run writes its tables while the answer is made.
+- ImProc 1.4.0 refuses `convert`, `render` and `analyse` without `catalog` in an
+  archive that was copied or moved. `exit_code_meaning` repeats the line in which
+  it says why and what to do. Before, it gave only the last line, which names
+  `catalogue_of_another_place` and no more.
+- The tests check in every answer about a job that each reason is marked, and
+  continuous integration that ImProc has the version that the job is for.
 
 After 9aecd0b8, the state that point 7 tested. How a job is started and how
 the server opens files did not change:
@@ -443,6 +473,23 @@ Tests
      `PATH` of the activated environment. The fault is described under "After
      9aecd0b8".
 
+8. The same workstation, at commit
+   `beb92337adcf0621f4db23f2bbfdc2231e63e972a4b95a0d186dea33d27d55dd`, with
+   ImProc 1.3.1 from PyPI and with the code of 1.4.0 before its release. No
+   environment was activated, and every step passed:
+   - the control, the same calculation in the same window without the server,
+     still crashed with 0xC06D007F; `improc_environment` right after it said
+     `matrix_calculation_works` true, `ok` true and no problems;
+   - with the code of 1.4.0 a run of `catalog,convert,render,analyse,report`
+     ended with exit code 0, 7 of 7 series converted and analysed, and
+     `improc_verify_output` found all 259 listed files unchanged;
+   - the 12 tests with the real ImProc passed with 1.4.0 and with 1.3.1;
+   - Claude Desktop 20.3155.1.0 with the extension file: the same steps,
+     started from a chat. Claude Desktop was closed 12 s after the start; the job
+     ended 3 min 35 s later with exit code 0, 7 of 7 series analysed, 259 files
+     unchanged. The extension was installed without a warning and was off
+     until it was switched on by hand, as in points 6 and 7.
+
 ### Found by the run with the real ImProc and corrected
 
 - On Windows the first start of a job took about 30 s. The server showed a
@@ -465,7 +512,7 @@ Tests
 ## Not tested
 
 - Desktop client applications other than Claude Desktop with the extension
-  file on Windows (point 6). The MCP Python SDK client, a plain stdio client
+  file on Windows (points 6 to 8). The MCP Python SDK client, a plain stdio client
   and, on Linux, Claude Code 2.1.357 and the MCP Inspector 2.20.0 were used;
   VS Code, Cursor and the configuration file of Claude Desktop were not tried,
   and their configuration examples follow their documentation.
@@ -487,9 +534,10 @@ Tests
 - `improc_convert` with the render and analyse steps, and `improc_qa` after
   them, on more than a few files: the tests use one lifetime file, on Linux
   and Windows. They were run by hand on Linux with one small file and with
-  made-up `.czi` files, and render and analyse once with 7 series on a
-  workstation (point 7, with the `PATH` of the activated environment). The
-  report step is tested against the stand-in only.
+  made-up `.czi` files, and render and analyse three times with 7 series on a
+  workstation (point 7, with the `PATH` of the activated environment, and point
+  8, with nothing activated). The report step ran with the real ImProc in the two
+  runs of point 8 only; the tests run it against the stand-in.
 - Real `.ims` and `.oif` files.
 - macOS.
 

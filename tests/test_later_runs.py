@@ -530,3 +530,162 @@ def test_any_error_reaches_the_client_with_its_reason(site, monkeypatch):
     monkeypatch.setattr(site.api, "environment", fails)
     with pytest.raises(ToolError, match="LookupError: the reason"):
         anyio.run(lambda: ask("improc_environment"))
+
+
+# ---------------------------------------------------------------- the reasons for "no plain success"
+def reasons(run):
+    """The keys that exit_code_meaning gives as reasons (conftest.py checks in every test that they are marked)."""
+    return [part[part.rindex("(see ") + 5:].split(")")[0].split(" and ")[0]
+            for part in run["exit_code_meaning"].split("NOT A PLAIN SUCCESS: ")[1:]]
+
+
+def test_every_reason_is_given_as_one(site):
+    """Seen on a workstation: beside a file that ends in zeros, the undated images were read as no reason."""
+    site.source("a", ["s1"], check="ends in zeros")
+    site.source("b", ["s1", ("s2", "NODATE")])
+    site.source("c", [("s1", "NODATE")])
+    open(os.path.join(site.data, "c.fake.nopixels"), "w").close()
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 0 and run["ok"] is True and run["plain_success"] is False
+    assert reasons(run)[0] == "source_check.to_look_at" and len(reasons(run)) == 2
+    last = run["exit_code_meaning"].split("NOT A PLAIN SUCCESS: ")[2]
+    assert last.startswith("LEFT OUT BY THE CATALOGUE, which the exit code does not say: 1 series without an acquisition date")
+    assert "1 source file(s) without their pixel files (see source_files_without_pixel_data)" in last
+    # with exit code 1 the run is no success at all: what was left out is said, without the mark
+    site.source("d", [("s1", "FAILED_VERIFICATION")])
+    bad = site.api.convert(site.config, wait_seconds=WAIT)
+    assert bad["exit_code"] == 1 and bad["plain_success"] is False and not reasons(bad)
+    assert ". LEFT OUT BY THE CATALOGUE, which the exit code does not say: 1 series" in bad["exit_code_meaning"]
+
+
+def test_what_this_job_left_out_stays_known_after_a_later_run(site):
+    """Its own catalogue is still there: the later run made only the images again."""
+    site.source("a", ["s1", ("s2", "NODATE")])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert reasons(run) == ["series_without_a_date"]
+    site.api.convert(site.config, steps="render", wait_seconds=WAIT)
+    old = site.api.job_status(run["job_id"])
+    assert "later_run" in old and old["plain_success"] is False and reasons(old) == ["series_without_a_date"]
+    # a new catalogue: what the first one left out is not known any more
+    site.api.convert(site.config, wait_seconds=WAIT)
+    old = site.api.job_status(run["job_id"])
+    assert old["plain_success"] is None and "series_without_a_date" not in old and not reasons(old)
+
+
+@pytest.mark.parametrize("check, setting, key", [("incomplete", {}, "incomplete"),
+                                                 ("ends in zeros", {"on_suspect_source": "refuse"}, "refused_suspect")])
+def test_a_file_that_an_earlier_run_refused_is_given_as_a_reason(site, check, setting, key):
+    site.source("a", ["s1"], check=check)
+    site.source("b", ["s1"])
+    site.configure(convert=setting)
+    assert site.api.convert(site.config, wait_seconds=WAIT)["exit_code"] == 1
+    next_second()
+    good = site.api.convert(site.config, match="b.fake", wait_seconds=WAIT)
+    assert good["exit_code"] == 0 and good["plain_success"] is False and reasons(good) == ["source_check." + key]
+    assert "1 source file(s)" in good["exit_code_meaning"]
+
+
+@pytest.mark.parametrize("table, readable, key", [("source_checks.csv", 1, "source_check.unknown"),
+                                                  ("access_denied.csv", 0, "not_taken_in_unknown")])
+def test_a_table_that_cannot_be_read_is_given_as_a_reason(site, monkeypatch, table, readable, key):
+    """`readable`: how often it can be read before. The count of the series reads source_checks.csv too, and without it no
+    record says anything: plain_success is then null."""
+    site.source("a", ["s1"])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["plain_success"] is True and not reasons(run)
+    real, tries = records.settled_text, []
+
+    def locked(path, *args):
+        if path.endswith(table):
+            tries.append(path)
+            if len(tries) > readable:
+                raise PermissionError(13, "Permission denied")
+        return real(path, *args)
+    monkeypatch.setattr(records, "settled_text", locked)
+    late = site.api.job_status(run["job_id"])
+    assert late["ok"] is True and late["plain_success"] is False and reasons(late) == [key]
+
+
+@pytest.mark.parametrize("table, before", [("catalog_files.csv", "a later run"), ("catalog_files.csv", "a damaged record"),
+                                           ("catalog_series.csv", "nothing")])
+def test_a_table_that_cannot_be_read_is_a_reason_beside_a_warning_too(site, monkeypatch, table, before):
+    """The value is null for another cause, and the warning makes it false: then this is a reason as well."""
+    site.source("a", ["s1", "s2"])
+    site.configure(fake_warnings=["2 .lif file(s) were converted by an earlier version"])
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["plain_success"] is False and reasons(run) == ["warnings"]
+    if before == "a later run":
+        site.api.convert(site.config, steps="render", wait_seconds=WAIT)
+    elif before == "a damaged record":
+        with open(os.path.join(site.out, "a", "meta", "a_s1.conversion.json"), "w") as fh:
+            fh.write("{")
+    real = records.settled_text
+
+    def locked(path, *args):
+        if path.endswith(table):
+            raise PermissionError(13, "Permission denied")
+        return real(path, *args)
+    monkeypatch.setattr(records, "settled_text", locked)
+    late = site.api.job_status(run["job_id"])
+    assert late["plain_success"] is False and reasons(late) == ["not_taken_in_unknown", "warnings"]
+
+
+def test_two_reasons_that_have_no_key_of_their_own(site):
+    """An OME-TIFF that is gone, and a series that render left out, each beside a file that ends in zeros."""
+    site.source("a", ["s1"], check="ends in zeros")
+    site.source("b", ["s1"])
+    site.configure()
+    site.api.catalog(site.config, wait_seconds=WAIT)
+    site.api.convert(site.config, steps="convert", match="a.fake", wait_seconds=WAIT)
+    run = site.api.convert(site.config, steps="render", wait_seconds=WAIT)
+    assert run["exit_code"] == 0 and reasons(run) == ["source_check.to_look_at", "series"]
+    next_second()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert reasons(run) == ["source_check.to_look_at"]
+    gone = next(e for e in records.series_status(site.work, site.api.roots) if e["source"].endswith("b.fake"))
+    os.remove(gone["ome_tiff"])
+    late = site.api.job_status(run["job_id"])
+    assert late["plain_success"] is False and "NOT A PLAIN SUCCESS: OUTPUT MISSING: of 1 series" in late["exit_code_meaning"]
+    assert len(reasons(late)) == 2
+
+
+@pytest.mark.parametrize("behave, key", [("NODATE", "series_without_a_date"), ("LONG", "series_with_too_long_paths")])
+def test_what_a_later_catalogue_leaves_out_is_not_said_of_this_job(site, monkeypatch, behave, key):
+    """The later run writes its tables between the look at their times and the reading of them."""
+    site.source("a", ["s1"])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["plain_success"] is True
+    real, once = records.source_check, []
+
+    def meanwhile(*args, **kwargs):
+        if not once:
+            once.append(1)
+            site.source("z", [("u", behave)])
+            site.api.catalog(site.config, wait_seconds=WAIT)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(records, "source_check", meanwhile)
+    late = site.api.job_status(run["job_id"])
+    assert key not in late and late["plain_success"] is not False
+    late = site.api.job_status(run["job_id"])                                 # and at the next question the later run is known
+    assert key not in late and late["plain_success"] is None and "later_run" in late
+
+
+def test_a_file_that_was_copied_again_is_not_called_incomplete(site):
+    """No run with convert has looked at it since: what is known is the result of the last check."""
+    site.source("a", ["s1"], check="incomplete")
+    site.source("b", ["s1"])
+    site.configure()
+    assert site.api.convert(site.config, wait_seconds=WAIT)["exit_code"] == 1
+    site.source("a", ["s1"])
+    next_second()
+    told = "1 source file(s) were incomplete when a run with convert last checked them (see source_check.incomplete)"
+    for run in (site.api.catalog(site.config, wait_seconds=WAIT),
+                site.api.convert(site.config, match="b.fake", wait_seconds=WAIT),
+                site.api.convert(site.config, steps="report", wait_seconds=WAIT)):
+        assert run["exit_code"] == 0 and run["plain_success"] is False and told in run["exit_code_meaning"]
+        assert "unless that has been done since" in run["source_check"]["incomplete"]["meaning"]
+    assert site.api.convert(site.config, wait_seconds=WAIT)["plain_success"] is True
