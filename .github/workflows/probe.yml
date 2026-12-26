@@ -1,0 +1,32 @@
+name: probe
+on: push
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      IMPROC_REF: 339616646e11aeae1f7e556bdfe558eeced92dc4
+    steps:
+      - name: Check out
+        shell: bash
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
+      - shell: bash
+        run: |
+          git init --quiet ../ImProc
+          git -C ../ImProc fetch --depth 1 https://github.com/reillyperovich/ImProc.git "$IMPROC_REF"
+          git -C ../ImProc checkout --quiet --detach FETCH_HEAD
+      - uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-file: ../ImProc/environment-lmproc.yml
+          cache-environment: true
+          init-shell: bash
+      - shell: bash -el {0}
+        run: |
+          python -m pip install --no-deps -e ../ImProc
+          python -c "import sys; print('LMPROC_PYTHON=' + sys.executable)" >> "$GITHUB_ENV"
+      - name: Probe
+        shell: bash
+        run: |
+          "$LMPROC_PYTHON" probe/probe.py "$LMPROC_PYTHON"
