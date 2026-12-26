@@ -193,13 +193,82 @@ def test_lost_job_is_failed(site):
     job = site.api.job_result("20000101-000000-abcdef", wait_seconds=0)
     assert job["state"] == "lost" and job["ok"] is False and job["exit_code"] is None
     assert "treat the run as failed" in job["exit_code_meaning"]
+    assert "has not reported at all within 300 s" in job["exit_code_meaning"] and "30 s" not in job["exit_code_meaning"]
 
     # with a heartbeat, the heartbeat time counts, however new job.json is
     os.utime(os.path.join(folder, "job.json"))
     with open(os.path.join(folder, "heartbeat"), "w", encoding="utf8") as fh:
         fh.write("x")
     os.utime(os.path.join(folder, "heartbeat"), (slow, slow))
-    assert site.api.job_status("20000101-000000-abcdef")["state"] == "lost"
+    job = site.api.job_status("20000101-000000-abcdef")
+    assert job["state"] == "lost" and "has not reported for more than 30 s" in job["exit_code_meaning"]
+
+
+@pytest.mark.parametrize("refused", [(), ("breakaway",), ("breakaway", "wmi"), ("breakaway", "wmi", "child")])
+def test_the_start_says_first_whether_the_job_needs_the_client(site, monkeypatch, refused):
+    """The three ways of Windows, on every system: a way that did not work is no statement about the one that did."""
+    def way(method):
+        def start(runner, folder):
+            if method in refused:
+                raise OSError(f"{method} did not work")
+        return start
+    ways = ("breakaway", "wmi", "child")
+    monkeypatch.setattr(jobs_module, "START_METHODS", ways)
+    monkeypatch.setattr(jobs_module, "_START", {method: way(method) for method in ways})
+    job = site.api.jobs.start("convert", ["x"], {})
+    start = job["start"]
+    assert start["method"] == ways[min(len(refused), 2)] and list(start)[:2] == ["method", "goes_on_without_the_client"]
+    assert start.get("tried_before_and_not_used", []) == [f"{m}: {m} did not work" for m in refused[:2]]
+    if len(refused) < 2:
+        assert start["goes_on_without_the_client"] is True and "goes on when the client" in start["meaning"]
+        assert "warning" not in start and job["state"] == "running"
+    else:
+        assert start["goes_on_without_the_client"] is False and "it ends" in start["warning"] and "meaning" not in start
+        assert job["state"] == ("finished" if len(refused) == 3 else "running")
+
+    # nothing is said to go on of a job that has ended; of a lost one, that it can have ended with the client
+    asked = site.api.job_status(job["job_id"])
+    if len(refused) == 3:
+        assert list(asked["start"]) == ["method", "tried_before_and_not_used"]
+        assert "could not be started: breakaway" in asked["exit_code_meaning"]
+        return
+    assert asked["start"] == start
+    monkeypatch.setattr(jobs_module, "START_MAX_AGE", -1.0)
+    lost = site.api.job_status(job["job_id"])
+    assert lost["state"] == "lost" and set(lost["start"]) - {"tried_before_and_not_used"} == (
+        {"method"} if len(refused) < 2 else {"method", "warning"})
+
+
+@pytest.mark.parametrize("printed, error, said", [
+    ("IMPROC_MCP_STARTED 0 4711\n", "", None),
+    ("IMPROC_MCP_STARTED 8 \n", "", "return value 8"),
+    ("IMPROC_MCP_STARTED  \n", "Invoke-CimMethod : Access denied", "Invoke-CimMethod : Access denied"),       # it goes on
+    ("", "powershell.exe is blocked by group policy", "blocked by group policy")])
+def test_what_windows_answers_to_the_start_through_wmi(monkeypatch, tmp_path, printed, error, said):
+    """Everything but the return value 0 leads on to the next way, with the reason."""
+    monkeypatch.setattr(jobs_module.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    monkeypatch.setattr(jobs_module.subprocess, "run", lambda *_, **__: subprocess.CompletedProcess([], 0, printed, error))
+    if said is None:
+        return jobs_module._start_wmi(["x"], str(tmp_path))
+    with pytest.raises(OSError, match="did not start the process: .*" + said):
+        jobs_module._start_wmi(["x"], str(tmp_path))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the start through Windows Management Instrumentation")
+def test_a_call_that_wmi_refuses(site, monkeypatch):
+    """Really asked, with a class that Windows does not have: as with a call that a policy refuses, there is an error and
+    no return value. The job is then started in the next way, and says what that means."""
+    script = jobs_module._WMI_SCRIPT.replace("-ClassName Win32_Process ", "-ClassName Win32_NoSuchClass ")
+    assert script != jobs_module._WMI_SCRIPT
+    monkeypatch.setattr(jobs_module, "_WMI_SCRIPT", script)
+    monkeypatch.setattr(jobs_module, "START_METHODS", ("wmi", "child"))
+    site.source("a", ["s1"])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["state"] == "finished" and run["exit_code"] == 0 and run["start"]["method"] == "child"
+    print(run["start"])
+    assert run["start"]["tried_before_and_not_used"][0].startswith("wmi: Win32_Process.Create did not start the process: ")
+    assert "return value" not in run["start"]["tried_before_and_not_used"][0]
 
 
 def test_unknown_job(site):
@@ -217,7 +286,7 @@ def test_verify_output(site):
     with open(os.path.join(site.out, "a", "ome", "a_s2.ome.tif"), "ab") as fh:
         fh.write(b"x")
     bad = site.api.verify_output(site.out, wait_seconds=WAIT)
-    assert bad["exit_code"] == 1 and bad["ok"] is False and any("DIFFERS" in ln for ln in bad["console_tail"])
+    assert bad["exit_code"] == 1 and bad["ok"] is False and any("CHANGED" in ln for ln in bad["console_tail"])
     none = site.api.verify_output(site.data, wait_seconds=WAIT)
     assert none["exit_code"] == 2 and none["ok"] is False and "nothing was checked" in none["exit_code_meaning"]
 

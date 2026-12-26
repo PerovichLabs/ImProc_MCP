@@ -1,21 +1,31 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]                  # lowest version PyPA lists for the PEP 639 licence fields
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "improc-mcp"
 description = "ImProc (microscope vendor files to verified OME-TIFF) as a Model Context Protocol server"
-readme = "README.md"
-license = { text = "Apache-2.0" }
+readme = "README.md"                               # shown on PyPI as it is: only absolute links work there
+license = "Apache-2.0"                             # SPDX expression; replaces the "License ::" classifier
+license-files = ["LICENSE"]
+authors = [{ name = "Reilly J. Perovich" }]        # as in ImProc's own pyproject.toml
 requires-python = ">=3.11"
 dynamic = ["version"]
+keywords = ["microscopy", "OME-TIFF", "Bio-Formats", "bioimaging", "mcp", "model context protocol"]
 dependencies = [
     "mcp>=2,<3",
     "PyYAML>=6",
 ]
 classifiers = [
-    "License :: OSI Approved :: Apache Software License",
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: Microsoft :: Windows",    # tests.yml runs on Windows and Ubuntu
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",      # the versions tests.yml runs
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
     "Topic :: Scientific/Engineering :: Image Processing",
 ]
 
@@ -26,7 +36,12 @@ test = ["pytest>=8"]
 improc-mcp = "improc_mcp.server:main"
 
 [project.urls]
+Homepage = "https://github.com/PerovichLabs/ImProc_MCP"
+Documentation = "https://github.com/PerovichLabs/ImProc_MCP#readme"
 Source = "https://github.com/PerovichLabs/ImProc_MCP"
+Issues = "https://github.com/PerovichLabs/ImProc_MCP/issues"
+"Release notes" = "https://github.com/PerovichLabs/ImProc_MCP/releases"
+ImProc = "https://github.com/reillyperovich/ImProc"
 
 [tool.setuptools.dynamic]
 version = { attr = "improc_mcp.__version__" }

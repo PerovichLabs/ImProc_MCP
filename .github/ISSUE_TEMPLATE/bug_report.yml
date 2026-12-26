@@ -1,0 +1,63 @@
+name: Problem with the server
+description: The server does not start, a tool gives a wrong answer, or a job is lost.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Leave out names of people, samples, projects and computers, and do not attach image
+        files. In paths, write `<PATH>` for the private part. The answers of the tools hold full paths: read them
+        before you paste them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The tool that was called, its arguments, and the answer (the text, not a picture of it).
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: The answer of improc_environment
+      description: Ask your client to call improc_environment and paste the answer. It holds the versions and whether Java and Bio-Formats were found.
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client and its version
+      placeholder: for example Claude Desktop, Claude Code, VS Code or MCP Inspector, with the version number
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Operating system
+      options: [Windows 11, Windows 10, Linux, macOS]
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How ImProc was installed
+      options:
+        - A clone at the tag, in ImProc's conda environment
+        - From PyPI, in ImProc's conda environment
+        - Another way (say how above)
+    validations:
+      required: true
+  - type: textarea
+    id: job
+    attributes:
+      label: For a job, job.json and exit.json
+      description: They are in the folder of the job (default ~/.improc-mcp/jobs/<job id>). Remove private paths.
+      render: json
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I ran the same command of ImProc without the server, and the problem does not occur there (or I say above that I could not try).
+        - label: There are no names, unpublished details or private paths in this report.
+          required: true

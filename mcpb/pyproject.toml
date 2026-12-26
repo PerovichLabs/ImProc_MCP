@@ -1,0 +1,12 @@
+# Dependencies of the server inside the Claude Desktop bundle. uv reads this file and uv.lock.
+# There is no [build-system] table on purpose: uv then installs only the dependencies and builds nothing.
+# Keep version and dependencies equal to the pyproject.toml of the repository.
+[project]
+name = "improc-mcp-bundle"
+version = "0.1.0"
+description = "ImProc MCP server, packed for Claude Desktop"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "mcp>=2,<3",
+    "PyYAML>=6",
+]
