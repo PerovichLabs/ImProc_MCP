@@ -690,6 +690,38 @@ def test_a_later_run_that_writes_its_tables_while_the_answer_is_made(site, monke
         assert "series_without_a_date" not in old and "series_with_too_long_paths" not in old
 
 
+def test_a_later_run_that_starts_while_the_answer_is_made(site, monkeypatch):
+    """A conversion replaces records long before it writes a table."""
+    site.source("a", ["s1", "s2"])
+    site.configure(fake_gate=site.gates("catalog", "series_0", "series_1"))
+    first = site.api.convert(site.config, wait_seconds=WAIT)
+    assert first["plain_success"] is True
+    real, later = records.series_status, []
+
+    def meanwhile(*args, **kwargs):
+        if not later:
+            site.gates(close=["series_1"])
+            later.append(site.api.convert(site.config, steps="convert", force=True, wait_seconds=0)["job_id"])
+        return real(*args, **kwargs)
+    monkeypatch.setattr(records, "series_status", meanwhile)
+    old = site.api.job_status(first["job_id"])
+    assert old["plain_success"] is None and old["later_run"]["job_id"] == later[0]
+    site.gates("series_1")
+    assert site.api.job_result(later[0], wait_seconds=WAIT)["ok"]
+
+
+def test_a_number_of_series_is_the_least_when_a_record_cannot_be_read(site):
+    site.source("a", ["s1", "s2"])
+    site.source("b", ["s1"])
+    site.configure()
+    site.api.convert(site.config, match="a.fake", wait_seconds=WAIT)
+    with open(os.path.join(site.out, "a", "meta", "a_s1.conversion.json"), "w") as fh:
+        fh.write("{")
+    run = site.api.convert(site.config, steps="analyse", wait_seconds=WAIT)
+    assert run["series"]["by_status"] == {"RECORD_UNREADABLE": 1, "ok": 1, "NO_RECORD": 1} and run["plain_success"] is False
+    assert "NOT A PLAIN SUCCESS: at least 1 series have no verified OME-TIFF (see series)" in run["exit_code_meaning"]
+
+
 def test_a_file_that_was_copied_again_is_not_called_incomplete(site):
     """No run with convert has looked at it since: what is known is the result of the last check."""
     site.source("a", ["s1"], check="incomplete")

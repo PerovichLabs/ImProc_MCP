@@ -201,6 +201,7 @@ def test_record_of_another_source_is_not_this_series(site):
         run = site.api.convert(site.config, steps=steps, wait_seconds=WAIT, **part)
         assert run["exit_code"] == 0 and run["plain_success"] is False, (steps, part)
         assert " have no verified OME-TIFF (see series)" in run["exit_code_meaning"]
+        assert "RECORD_OF_ANOTHER_SOURCE can show the other source file" in run["exit_code_meaning"]
 
     # an archive that was moved as a whole is the same archive
     os.rename(second, first)

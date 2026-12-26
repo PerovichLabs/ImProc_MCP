@@ -64,7 +64,7 @@ REASONS = ("series_without_a_date", "source_files_without_pixel_data", "source_f
            "series_with_too_long_paths")
 # how the reasons begin that have no key of their own, or one that can hold other things as well
 BEGINNINGS = (r"LEFT OUT BY THE CATALOGUE, ", r"OUTPUT MISSING: of ", r"ImProc gave \d+ warning",
-              r"(ImProc left out series of this run that|\d+ series( that this run selected)?) have no verified OME-TIFF \(see ")
+              r"(ImProc left out series of this run that|(at least )?\d+ series( that this run selected)?) have no verified OME-TIFF \(see ")
 
 
 def check_reasons(out):

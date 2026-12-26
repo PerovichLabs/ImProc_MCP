@@ -188,6 +188,9 @@ LEFT_OUT = ("NOT rendered because their conversion is not verified", "render: no
             ": not-verified (conversion status ")
 NOTHING_MADE = (NOT_PLAIN + "{which}: there is no current PNG, figure or table of them, and the exit code does not "
                 "say so")
+OF_ANOTHER_FILE = (". A PNG, figure or table under the name of a series with status RECORD_OF_ANOTHER_SOURCE can show "
+                   "the other source file, and is not to be taken for this series (see record_source in improc_read_records "
+                   "what=series_status)")
 LEFT_OUT_UNKNOWN = NOT_PLAIN + "what the catalogue left out is not known: a table cannot be read (see not_taken_in_unknown)"
 # what source_check names beside exit code 0 when no run converted it, for example of an earlier run
 CHECK_REASONS = {"incomplete": "{n} source file(s) were incomplete when a run with convert checked them",
@@ -406,6 +409,11 @@ class Api:
         return [j for j in self.jobs.list()
                 if j.get("work_dir") and os.path.normcase(os.path.realpath(j["work_dir"])) == key]
 
+    def _later_run(self, job: dict) -> str | None:
+        """The newest run on the same work_dir that was started after this one and was not refused."""
+        return next((j["job_id"] for j in self._jobs_on(job["work_dir"])
+                     if j["job_id"] > job["job_id"] and j["kind"] in PIPELINE_KINDS and not ran_nothing(j)), None)
+
     def _start(self, kind: str, command: list, wait_seconds: float, work_dir: str | None = None, **details):
         begun = time.monotonic()
         self._needs_improc()
@@ -501,12 +509,12 @@ class Api:
             elif self._no_reason(job):
                 out["exit_code_meaning"] = self._no_reason(job) + self._after_a_crash(job, forced)
         if kind in PIPELINE_KINDS and job.get("work_dir"):
-            # a later run can write its tables while they are read: once more then, which finds that run. None writes them so
-            # often that five times are not enough
+            # a later run can start, or write its tables, while the records and tables are read: once more then, which finds
+            # that run. None writes them so often that five times are not enough
             for _ in range(5):
-                found, now = copy.deepcopy(out), table_stamps(job["work_dir"])
-                self._describe_run(job, found, forced, now)
-                if table_stamps(job["work_dir"]) == now:
+                found, now, later = copy.deepcopy(out), table_stamps(job["work_dir"]), self._later_run(job)
+                self._describe_run(job, found, forced, now, later)
+                if table_stamps(job["work_dir"]) == now and self._later_run(job) == later:
                     break
             out = found
         if kind in PIPELINE_KINDS:
@@ -647,9 +655,9 @@ class Api:
                 return None
         return None
 
-    def _describe_run(self, job: dict, out: dict, forced: bool, now: dict) -> None:
-        """Add to `out` what ImProc's records and tables say about a catalogue or conversion. now: the stamps of the tables
-        before they are read."""
+    def _describe_run(self, job: dict, out: dict, forced: bool, now: dict, later: str | None) -> None:
+        """Add to `out` what ImProc's records and tables say about a catalogue or conversion. now, later: the stamps of the
+        tables and the newest later run, before anything is read."""
         work, state, code = job["work_dir"], job["state"], job.get("exit_code")
         steps = [step.strip() for step in str(job.get("steps", "")).split(",")]
         converts = "convert" in steps
@@ -657,10 +665,7 @@ class Api:
         # Which tables did this job write? ImProc leaves those of an earlier run in place until it writes its own,
         # and a later run replaces those of this job. A later job that ran nothing changed nothing.
         before, after = job.get("tables_before") or {}, job.get("tables_after")
-        jobs = self._jobs_on(work)
-        later = next((j["job_id"] for j in jobs
-                      if j["job_id"] > job["job_id"] and j["kind"] in PIPELINE_KINDS and not ran_nothing(j)), None)
-        busy = next((records.started(j.get("started_utc")) for j in jobs                  # this job or a later one
+        busy = next((records.started(j.get("started_utc")) for j in self._jobs_on(work)       # this job or a later one
                      if j["kind"] == "convert" and self._at_work(j)), None)
         replaced = bool(later) if after is None else after != now
         own = [n for n in now if now[n] != before.get(n) and (now[n] == after.get(n) if after else not later)]
@@ -819,11 +824,14 @@ class Api:
                 else:
                     left = sum(1 for e in entries if e["status"] not in (
                         records.VERIFIED, records.OUTPUT_MISSING, records.UNREADABLE, records.OUTSIDE))
-                which = (f"{left} series{' that this run selected' if part else ''} have no verified OME-TIFF (see series)" if left
-                         else "ImProc left out series of this run that have no verified OME-TIFF (see console_tail)")
+                # a record that cannot be read, or may not be, can be one more of them
+                which = (f"{'at least ' if unread else ''}{left} series{' that this run selected' if part else ''} have no "
+                         "verified OME-TIFF (see series)" if left else
+                         "ImProc left out series of this run that have no verified OME-TIFF (see console_tail)")
                 left = left or lines
                 if left:
-                    out["exit_code_meaning"] += NOTHING_MADE.format(which=which)
+                    other = any(e["status"] == records.OTHER_SOURCE for e in selected(entries, job["command"]))
+                    out["exit_code_meaning"] += NOTHING_MADE.format(which=which) + (OF_ANOTHER_FILE if other else "")
             wrong = bool(check or absent or left)
             out["plain_success"] = None if out["ok"] and (stale or unread and not wrong) else out["ok"] and not wrong
 

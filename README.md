@@ -390,14 +390,15 @@ and `plain_success` is `false`.
 When `plain_success` is `false` beside exit code 0, `exit_code_meaning` gives every reason that the answer holds, each behind
 the words `NOT A PLAIN SUCCESS` and with the key that has the details.
 
-`plain_success` is true only for exit code 0 without all of the following: a warning in the console output of the job (but for
-the one about Java memory); a source file that is incomplete or marked; a record with a warning; a record of which the OME-TIFF
-is missing; a series without a verified OME-TIFF in a run of `render` or `analyse` without `convert`; an image that the
-catalogue step of this run left out and that the next section marks with **0**; and a table of what that step left out which
-cannot be read (`not_taken_in_unknown`). It is `null` (not known) after a
-later run on the same `work_dir`, when a conversion record could not be read (`RECORD_UNREADABLE`) or may not be (`RECORD_OUTSIDE_ROOTS`), when the table of the series or that of the checked
-source files (`series.unknown`) could not be read, and when the console output could not be read, unless something else shows already that the run was no plain success. A run without the catalogue
-step (`steps="convert"`) does not repeat what an earlier catalogue left out, except `series_with_too_long_paths`;
+`plain_success` is true only for exit code 0 without all of the following: a warning in the console output of the job (but
+for the one about Java memory); a source file that is incomplete or marked; a record with a warning; a record of which the
+OME-TIFF is missing; a series without a verified OME-TIFF in a run of `render` or `analyse` without `convert`; an image that
+the catalogue step of this run left out and that the next section marks with **0**; and a table of what that step left out
+which cannot be read (`not_taken_in_unknown`). It is `null` (not known) after a later run on the same `work_dir`, when a
+conversion record could not be read (`RECORD_UNREADABLE`) or may not be (`RECORD_OUTSIDE_ROOTS`), when the table of the
+series or that of the checked source files (`series.unknown`) could not be read, and when the console output could not be
+read, unless something else shows already that the run was no plain success. A run without the catalogue step
+(`steps="convert"`) does not repeat what an earlier catalogue left out, except `series_with_too_long_paths`;
 `improc_read_records` (`what=overview`) names all of it.
 
 `improc_check_sources` knows the structure of some formats only. In `.oib`, `.oir` and `.oif` files, and in a `.vsi`
@@ -568,9 +569,10 @@ on a workstation; the page of the [release](https://github.com/PerovichLabs/ImPr
   Python SDK client and in Claude Desktop (20.3155.1.0), which was closed more than three minutes before the end.
 
 Later changes concern what the answers say: the reasons for `plain_success` false, a source file that an earlier run found
-incomplete, and a run that ImProc 1.4.0 refuses in a copied archive. `plain_success` itself changed too: images that
-the catalogue of a job left out keep it `false` after a later run that makes no new catalogue; and after a run of `render` or
-`analyse` without `convert` it is no longer `true` in some cases in which a series had no verified OME-TIFF of its own.
+incomplete, and a run that ImProc 1.4.0 refuses in a copied archive. `plain_success` itself changed too: images that the
+catalogue of a job left out keep it `false` after a later run that makes no new catalogue; and after a run of `render` or
+`analyse` without `convert` it is no longer `true` in some cases in which a series had no
+verified OME-TIFF of its own. After any run it is `null` when a conversion record lies outside the roots and nothing else is known.
 
 With Claude Code 2.1.357 on Linux, conversions, a cut source file, a file that ends in zeros and a folder outside the
 roots were tried with two models; each time the model reported what the server had answered.
