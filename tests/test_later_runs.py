@@ -652,26 +652,42 @@ def test_two_reasons_that_have_no_key_of_their_own(site):
     assert len(reasons(late)) == 2
 
 
-@pytest.mark.parametrize("behave, key", [("NODATE", "series_without_a_date"), ("LONG", "series_with_too_long_paths")])
-def test_what_a_later_catalogue_leaves_out_is_not_said_of_this_job(site, monkeypatch, behave, key):
-    """The later run writes its tables between the look at their times and the reading of them."""
+@pytest.mark.parametrize("have, run, late, reason", [
+    # what the job left out: nothing, or something that its own catalogue named; and what the later catalogue finds
+    ([], {}, ("NODATE", None), None), ([], {}, ("LONG", None), None), ([("u", "NODATE")], {}, ("NODATE", None), "series_without_a_date"),
+    # a later run that writes no catalogue, only the table of the source files that it checked
+    ([("u", "LONG")], {"steps": "convert", "match": "a.fake"}, None, "series_with_too_long_paths"),
+    # runs of which the series count: a new source file is none of theirs
+    ([], {"steps": "render"}, ("ok", None), None), ([], {"steps": "analyse", "limit": 1}, ("ok", "0"), None)])
+def test_a_later_run_that_writes_its_tables_while_the_answer_is_made(site, monkeypatch, have, run, late, reason):
+    """It comes between the look at the times of the tables and the reading of them. The answer is then that of a job with a
+    later run: neither a success, which is not known any more, nor what the later run left out."""
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.0")
     site.source("a", ["s1"])
+    if have:
+        site.source("b", have)
     site.configure()
-    run = site.api.convert(site.config, wait_seconds=WAIT)
-    assert run["plain_success"] is True
-    real, once = records.source_check, []
+    job = site.api.convert(site.config, wait_seconds=WAIT)
+    if run:
+        next_second()
+        job = site.api.convert(site.config, wait_seconds=WAIT, **run)
+    assert job["exit_code"] == 0 and reasons(job) == ([reason] if reason else [])
+    real, once = records.series_status, []
 
     def meanwhile(*args, **kwargs):
         if not once:
             once.append(1)
-            site.source("z", [("u", behave)])
-            site.api.catalog(site.config, wait_seconds=WAIT)
+            if late:
+                site.source((late[1] or "z") + "new", [("n1", late[0])])
+                site.api.catalog(site.config, wait_seconds=WAIT)
+            else:
+                site.api.convert(site.config, wait_seconds=WAIT, **run)
         return real(*args, **kwargs)
-    monkeypatch.setattr(records, "source_check", meanwhile)
-    late = site.api.job_status(run["job_id"])
-    assert key not in late and late["plain_success"] is not False
-    late = site.api.job_status(run["job_id"])                                 # and at the next question the later run is known
-    assert key not in late and late["plain_success"] is None and "later_run" in late
+    monkeypatch.setattr(records, "series_status", meanwhile)
+    for _ in range(2):                                        # while the later run writes, and at the next question
+        old = site.api.job_status(job["job_id"])
+        assert once and "later_run" in old and old["plain_success"] is None and not reasons(old), old["exit_code_meaning"]
+        assert "series_without_a_date" not in old and "series_with_too_long_paths" not in old
 
 
 def test_a_file_that_was_copied_again_is_not_called_incomplete(site):
@@ -682,7 +698,7 @@ def test_a_file_that_was_copied_again_is_not_called_incomplete(site):
     assert site.api.convert(site.config, wait_seconds=WAIT)["exit_code"] == 1
     site.source("a", ["s1"])
     next_second()
-    told = "1 source file(s) were incomplete when a run with convert last checked them (see source_check.incomplete)"
+    told = "1 source file(s) were incomplete when a run with convert checked them (see source_check.incomplete)"
     for run in (site.api.catalog(site.config, wait_seconds=WAIT),
                 site.api.convert(site.config, match="b.fake", wait_seconds=WAIT),
                 site.api.convert(site.config, steps="report", wait_seconds=WAIT)):

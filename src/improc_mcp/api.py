@@ -12,6 +12,7 @@ Rules kept here:
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -189,7 +190,7 @@ NOTHING_MADE = (NOT_PLAIN + "{which}: there is no current PNG, figure or table o
                 "say so")
 LEFT_OUT_UNKNOWN = NOT_PLAIN + "what the catalogue left out is not known: a table cannot be read (see not_taken_in_unknown)"
 # what source_check names beside exit code 0 when no run converted it, for example of an earlier run
-CHECK_REASONS = {"incomplete": "{n} source file(s) were incomplete when a run with convert last checked them",
+CHECK_REASONS = {"incomplete": "{n} source file(s) were incomplete when a run with convert checked them",
                  "refused_suspect": "{n} source file(s) were refused because they may be incomplete",
                  "unknown": "the result of ImProc's check of the source files cannot be read"}
 # the command did not come to its files: Python or Java did not start, or a part of ImProc is missing
@@ -500,7 +501,14 @@ class Api:
             elif self._no_reason(job):
                 out["exit_code_meaning"] = self._no_reason(job) + self._after_a_crash(job, forced)
         if kind in PIPELINE_KINDS and job.get("work_dir"):
-            self._describe_run(job, out, forced)
+            # a later run can write its tables while they are read: once more then, which finds that run. None writes them so
+            # often that five times are not enough
+            for _ in range(5):
+                found, now = copy.deepcopy(out), table_stamps(job["work_dir"])
+                self._describe_run(job, found, forced, now)
+                if table_stamps(job["work_dir"]) == now:
+                    break
+            out = found
         if kind in PIPELINE_KINDS:
             self._what_improc_warned_of(job, out)
         return records.shorten(out)
@@ -639,15 +647,16 @@ class Api:
                 return None
         return None
 
-    def _describe_run(self, job: dict, out: dict, forced: bool) -> None:
-        """Add to `out` what ImProc's records and tables say about a catalogue or conversion."""
+    def _describe_run(self, job: dict, out: dict, forced: bool, now: dict) -> None:
+        """Add to `out` what ImProc's records and tables say about a catalogue or conversion. now: the stamps of the tables
+        before they are read."""
         work, state, code = job["work_dir"], job["state"], job.get("exit_code")
         steps = [step.strip() for step in str(job.get("steps", "")).split(",")]
         converts = "convert" in steps
 
         # Which tables did this job write? ImProc leaves those of an earlier run in place until it writes its own,
         # and a later run replaces those of this job. A later job that ran nothing changed nothing.
-        before, after, now = job.get("tables_before") or {}, job.get("tables_after"), table_stamps(work)
+        before, after = job.get("tables_before") or {}, job.get("tables_after")
         jobs = self._jobs_on(work)
         later = next((j["job_id"] for j in jobs
                       if j["job_id"] > job["job_id"] and j["kind"] in PIPELINE_KINDS and not ran_nothing(j)), None)
@@ -797,35 +806,31 @@ class Api:
                     "series.failed_records, status OUTPUT_MISSING)")
             # of the job, not of a later one: null = not known any more, or not known while a record cannot be read (it can
             # hold any status, also a mark of the source file)
-            unread = any(e["status"] == records.UNREADABLE for e in counted)
+            unread = any(e["status"] in (records.UNREADABLE, records.OUTSIDE) for e in counted)
             left = 0
             if {"render", "analyse", "analyze"} & set(steps) and not converts and out["ok"] and not stale:
-                if {"--match", "--match-base", "--limit"} & set(job["command"]):
-                    left = sum(len(self._said(job, text) or ()) for text in LEFT_OUT)
-                    which = "ImProc left out series of this run that have no verified OME-TIFF (see console_tail)"
-                    if not left:         # analyse of ImProc 1.3.1 has no line about a series that was never converted
-                        left = sum(1 for e in selected(entries, job["command"]) if e["status"] == records.NO_RECORD)
-                        which = f"{left} series that this run selected have no verified OME-TIFF (see series)"
+                # by its lines, and by the records: analyse of ImProc 1.3.1 has no line about a series that was never converted,
+                # and neither step has one when the record is of another file. A record outside the roots only the lines know
+                lines = sum(len(self._said(job, text) or ()) for text in LEFT_OUT)
+                part = {"--match", "--match-base", "--limit"} & set(job["command"])
+                if part:
+                    left = 0 if lines else sum(1 for e in selected(entries, job["command"])
+                                               if e["status"] in (records.NO_RECORD, records.OTHER_SOURCE))
                 else:
                     left = sum(1 for e in entries if e["status"] not in (
                         records.VERIFIED, records.OUTPUT_MISSING, records.UNREADABLE, records.OUTSIDE))
-                    which = f"{left} series have no verified OME-TIFF (see series)"
+                which = (f"{left} series{' that this run selected' if part else ''} have no verified OME-TIFF (see series)" if left
+                         else "ImProc left out series of this run that have no verified OME-TIFF (see console_tail)")
+                left = left or lines
                 if left:
                     out["exit_code_meaning"] += NOTHING_MADE.format(which=which)
             wrong = bool(check or absent or left)
             out["plain_success"] = None if out["ok"] and (stale or unread and not wrong) else out["ok"] and not wrong
 
-        too_long = not stale and state != RUNNING
-        while True:
-            try:
-                found = records.not_taken_in(work, own, too_long=too_long)
-            except records.RecordError as err:
-                found = {"not_taken_in_unknown": str(err)}
-            seen = table_stamps(work)
-            same = [name for name in own if seen[name] == now[name]]
-            if same == own and (not too_long or seen["catalog_series.csv"] == now["catalog_series.csv"]):
-                break
-            own, too_long = same, False             # a later run has written its own meanwhile: that says nothing of this job
+        try:
+            found = records.not_taken_in(work, own, too_long=not stale and state != RUNNING)
+        except records.RecordError as err:
+            found = {"not_taken_in_unknown": str(err)}
         out.update(found)
         # images that are not converted although exit code 0 can stand beside them
         missed = [(n, what, key) for n, what, key in (

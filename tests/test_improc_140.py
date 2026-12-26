@@ -6,11 +6,14 @@ answers are the same with 1.3.1, where the case can occur there; the stand-in is
 import json
 import os
 import shutil
+import sys
 import time
 
 import pytest
 
 from improc_mcp import IMPROC_VERSIONS, api, records
+from improc_mcp.api import Api
+from improc_mcp.roots import Roots
 from improc_mcp.server import INSTRUCTIONS
 
 WAIT = 50
@@ -158,7 +161,7 @@ def test_figures_of_series_that_are_not_converted(site, monkeypatch, version):
     assert good["plain_success"] is True and "NOT A PLAIN SUCCESS" not in good["exit_code_meaning"]
     # analyse of ImProc 1.3.1 has no line about a series that was never converted (the stand-in has none for both versions):
     # the selection is then repeated as ImProc makes it, without regard to case and with the limit last
-    for part, n in (({"match": "B[.]FAKE$"}, 1), ({"match_base": "b_S1"}, 1), ({"match": "fake", "limit": 3}, 1),
+    for part, n in (({"match": "B[.]FAKE$"}, 1), ({"match_base": "b_S1"}, 1), ({"match": "fake", "limit": 3}, 1), ({"match": "b.fake", "limit": 1}, 1),
                     ({"match": "fake", "limit": 1}, 0), ({"match": "a.fake", "match_base": "_s1$"}, 0)):
         run = site.api.convert(site.config, steps="analyse", wait_seconds=WAIT, **part)
         assert run["exit_code"] == 0 and run["plain_success"] is not bool(n), part
@@ -364,6 +367,26 @@ def test_a_copied_archive_without_a_catalogue_of_its_own(site, monkeypatch):
     assert "(without them catalog finds no image); exit code 1: failed or not verified: " in said
     assert "catalogue_of_another_place 1" in said
     assert site.api.convert(config, steps="catalog,render", wait_seconds=WAIT)["plain_success"] is True
+
+
+def test_a_copy_of_an_archive_that_is_outside_the_roots(site):
+    """ImProc 1.3.1 goes on with the images of the original there. This server may not read their records: what the lines say is
+    known, and nothing else."""
+    site.source("a", ["s1"])
+    site.source("b", ["s1"])
+    first, config = os.path.join(site.outside, "first.yaml"), os.path.join(site.root, "copy.yaml")
+    whole = Api(Roots([site.root, site.outside]), os.path.join(site.root, "state2"), sys.executable)
+    whole.new_config(first, [site.data], os.path.join(site.outside, "out"), "Etc/UTC")
+    assert whole.convert(first, match="a.fake", wait_seconds=WAIT)["ok"]
+    copy = os.path.join(site.root, "copy")
+    shutil.copytree(os.path.join(site.outside, "out"), copy)
+    site.api.new_config(config, [site.data], copy, "Etc/UTC", config_dir=os.path.join(site.root, "copy_config"))
+    for steps, part, plain in (("render", {}, False), ("render", {"match": "b.fake"}, False), ("render", {"match": "a.fake"}, None),
+                               ("analyse", {}, None), ("analyse", {"match": "b.fake"}, None)):
+        run = site.api.convert(config, steps=steps, wait_seconds=WAIT, **part)
+        assert run["exit_code"] == 0 and run["series"]["by_status"] == {"RECORD_OUTSIDE_ROOTS": 2}, (steps, part)
+        assert run["plain_success"] is plain, (steps, part, run["exit_code_meaning"])
+        assert ("ImProc left out series of this run" in run["exit_code_meaning"]) is (plain is False)
 
 
 def test_the_reason_of_a_refused_file_keeps_its_end(site):

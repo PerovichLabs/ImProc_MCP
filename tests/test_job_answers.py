@@ -196,6 +196,11 @@ def test_record_of_another_source_is_not_this_series(site):
     assert run["series"]["by_status"] == {records.OTHER_SOURCE: 1} and run["series"]["failed_records"] == []
     entry = site.api.read_records(site.config, "series_status")["series"][0]
     assert entry["verified"] is False and "first" in entry["record_source"] and "another" in entry["meaning"]
+    # a run that selects it has no line about it with ImProc 1.3.1, which takes the OME-TIFF of the other file
+    for steps, part in (("render", {"match_base": "a_s1"}), ("analyse", {"limit": 1}), ("render", {})):
+        run = site.api.convert(site.config, steps=steps, wait_seconds=WAIT, **part)
+        assert run["exit_code"] == 0 and run["plain_success"] is False, (steps, part)
+        assert " have no verified OME-TIFF (see series)" in run["exit_code_meaning"]
 
     # an archive that was moved as a whole is the same archive
     os.rename(second, first)

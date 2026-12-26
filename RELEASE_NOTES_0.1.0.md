@@ -76,7 +76,7 @@ passed), except those under "After 38e30f01", "After 075df14d", "After
 
 After beb92337, the state that point 8 tested. How a job is started, what
 `PATH` it gets and how files are opened did not change; the texts of answers
-did, and `plain_success` in two cases:
+did, and `plain_success` in these cases:
 
 - `exit_code_meaning` gives each reason for `plain_success` false beside exit
   code 0 behind `NOT A PLAIN SUCCESS`. Before, some stood there without these
@@ -87,15 +87,20 @@ did, and `plain_success` in two cases:
 - `plain_success` of a job whose own catalogue left images out stays false after
   a later run that did not make a new catalogue. Before, it became `null`,
   although the answer still named the images.
-- `plain_success` is false when `analyse` of ImProc 1.3.1, with `match`,
-  `match_base` or `limit` and without `convert`, leaves out a series that was
-  never converted. That version prints no line about it, and the answer said
-  true. ImProc 1.4.0 gives a warning.
+- `plain_success` was true after `render` or `analyse` without `convert` in
+  some cases in which a series had no verified OME-TIFF of its own, with ImProc
+  1.3.1. It is now false for a run with `match`, `match_base` or `limit` that
+  selected a series which was never converted (`analyse`) or whose record is of
+  another source file (both steps), and when only the console names the series
+  that were left out. It is `null` when records lie outside the roots and nothing
+  else is known, as in the copy of an archive that is itself outside. ImProc 1.4.0
+  names these series, or refuses the run.
 - A source file that an earlier run found incomplete is said to have been
-  incomplete at its last check, not to be so now: it can have been copied again
-  since, and only a run with `convert` looks at it.
-- What a later run leaves out is not taken for that of this job when the later
-  run writes its tables while the answer is made.
+  incomplete then, not to be so now: it can have been copied again since, and
+  only a run with `convert` looks at it.
+- When a later run writes its tables while an answer about an earlier job is
+  made, the answer is made again as that of a job with a later run. Before, it
+  could take what the later run left out for that of the earlier job.
 - ImProc 1.4.0 refuses `convert`, `render` and `analyse` without `catalog` in an
   archive that was copied or moved. `exit_code_meaning` repeats the line in which
   it says why and what to do. Before, it gave only the last line, which names

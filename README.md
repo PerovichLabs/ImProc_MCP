@@ -395,7 +395,7 @@ the one about Java memory); a source file that is incomplete or marked; a record
 is missing; a series without a verified OME-TIFF in a run of `render` or `analyse` without `convert`; an image that the
 catalogue step of this run left out and that the next section marks with **0**; and a table of what that step left out which
 cannot be read (`not_taken_in_unknown`). It is `null` (not known) after a
-later run on the same `work_dir`, when a conversion record (`RECORD_UNREADABLE`), the table of the series or that of the checked
+later run on the same `work_dir`, when a conversion record could not be read (`RECORD_UNREADABLE`) or may not be (`RECORD_OUTSIDE_ROOTS`), when the table of the series or that of the checked
 source files (`series.unknown`) could not be read, and when the console output could not be read, unless something else shows already that the run was no plain success. A run without the catalogue
 step (`steps="convert"`) does not repeat what an earlier catalogue left out, except `series_with_too_long_paths`;
 `improc_read_records` (`what=overview`) names all of it.
@@ -480,7 +480,7 @@ ImProc 1.4.0 can go on with outputs that ImProc 1.3.1 made. What changes is in i
   source files that step writes an empty catalogue, and the earlier one goes to `_superseded` in `work_dir`. The catalogue
   holds the full paths of the images: without the catalogue step ImProc 1.3.1 works in the folders of the original, and ImProc
   1.4.0 refuses `convert`, `render` and `analyse` with exit code 1. Neither version refuses `report` alone: its tables then
-  describe the images of the original.
+  describe the images of the original or, when the archive was moved, give every image as not run (`NOT_RUN`).
 - A configuration written with ImProc 1.4.0 holds the setting `convert.on_suspect_source`. ImProc 1.3.1 does not know it
   and refuses the configuration with exit code 2.
 
@@ -567,10 +567,10 @@ on a workstation; the page of the [release](https://github.com/PerovichLabs/ImPr
   before its release: the crash did not come back, with nothing activated. The same steps ended with exit code 0 through the MCP
   Python SDK client and in Claude Desktop (20.3155.1.0), which was closed more than three minutes before the end.
 
-Later changes concern what the answers say: the reasons for `plain_success` false, a source file that was incomplete when it was
-last checked, and a run that ImProc 1.4.0 refuses in a copied archive. `plain_success` itself changed in two cases: images that
-the catalogue of a job left out keep it `false` after a later run that makes no new catalogue, and it is `false` when `analyse`
-of ImProc 1.3.1 with `match`, `match_base` or `limit` leaves out a series that was never converted.
+Later changes concern what the answers say: the reasons for `plain_success` false, a source file that an earlier run found
+incomplete, and a run that ImProc 1.4.0 refuses in a copied archive. `plain_success` itself changed too: images that
+the catalogue of a job left out keep it `false` after a later run that makes no new catalogue; and after a run of `render` or
+`analyse` without `convert` it is no longer `true` in some cases in which a series had no verified OME-TIFF of its own.
 
 With Claude Code 2.1.357 on Linux, conversions, a cut source file, a file that ends in zeros and a folder outside the
 roots were tried with two models; each time the model reported what the server had answered.
