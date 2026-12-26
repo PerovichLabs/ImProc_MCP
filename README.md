@@ -24,12 +24,12 @@ By [Reilly Perovich](https://orcid.org/0009-0002-2767-9060). For publications, s
 
 ## Install
 
-Vendor-file conversion needs Java and the Bio-Formats jar, which pip cannot install. Install ImProc 1.3.1 the
-way its own `docs/INSTALL.md` describes (a clone at the tag `v1.3.1`, its conda environment, an editable
+Vendor-file conversion needs Java and the Bio-Formats jar, which pip cannot install. Install ImProc 1.4.0 the
+way its own `docs/INSTALL.md` describes (a clone at the tag `v1.4.0`, its conda environment, an editable
 install), and put this server into the same environment:
 
 ```bat
-git clone --branch v1.3.1 --depth 1 https://github.com/reillyperovich/ImProc.git
+git clone --branch v1.4.0 --depth 1 https://github.com/reillyperovich/ImProc.git
 cd ImProc
 conda env create -f environment-lmproc.yml
 conda activate lmproc
@@ -46,7 +46,7 @@ record.
 With micromamba instead of conda, no environment needs to be activated:
 
 ```bat
-git clone --branch v1.3.1 --depth 1 https://github.com/reillyperovich/ImProc.git
+git clone --branch v1.4.0 --depth 1 https://github.com/reillyperovich/ImProc.git
 micromamba create -p <prefix> -f ImProc\environment-lmproc.yml
 micromamba run -p <prefix> python -m pip install --no-deps -e ImProc
 micromamba run -p <prefix> python -m pip install improc-mcp==0.1.0
@@ -55,10 +55,10 @@ micromamba run -p <prefix> python -m pip install improc-mcp==0.1.0
 `<prefix>` is the folder the environment is made in. The server is then `<prefix>\Scripts\improc-mcp.exe`
 (`<prefix>/bin/improc-mcp` on Linux), and the commands below are run as `micromamba run -p <prefix> ...`.
 
-**ImProc 1.4.0.** The commands name ImProc 1.3.1. The server works with ImProc 1.4.0 in the same way: when that version is on
-the page of its [releases](https://github.com/reillyperovich/ImProc/releases), write `1.4.0` in place of `1.3.1` in every
-command of this section. Make a new environment for it from its own `environment-lmproc.yml`, which holds one package more
-(`h5py`). If you keep ImProc 1.3.1, the new clone needs a folder of its own and the new environment another name:
+**ImProc 1.3.1.** The commands name ImProc 1.4.0. The server works with ImProc 1.3.1 in the same way: write `1.3.1` in place
+of `1.4.0` in every command of this section. Each version needs an environment made from its own `environment-lmproc.yml`; that
+of 1.4.0 holds one package more (`h5py`). To install ImProc 1.4.0 beside an ImProc 1.3.1 that you keep, give the new clone a
+folder of its own and the new environment another name:
 
 ```bat
 git clone --branch v1.4.0 --depth 1 https://github.com/reillyperovich/ImProc.git ImProc-1.4.0
@@ -73,10 +73,10 @@ The paths in the configuration of the client change with it. `improc_environment
 read [After an upgrade of ImProc](#after-an-upgrade-of-improc).
 
 The clone at the tag is the route this server is tested with, and the one to use for work whose records must
-name the code that made them. ImProc 1.3.1 is also on PyPI as `improc-microscopy==1.3.1`, the same code as the
-tag: `python -m pip install --no-deps improc-microscopy==1.3.1` in the environment installs it without a clone (the file
+name the code that made them. ImProc 1.4.0 is also on PyPI as `improc-microscopy==1.4.0`, the same code as the
+tag: `python -m pip install --no-deps improc-microscopy==1.4.0` in the environment installs it without a clone (the file
 `requirements-improc.txt` of this repository names the same version, for `pip install --no-deps -r`). ImProc then cannot
-tell its commit: `run.log` reads `lmproc 1.3.1 git None` and the conversion records hold no commit (the version, 1.3.1,
+tell its commit: `run.log` reads `lmproc 1.4.0 git None` and the conversion records hold no commit (the version, 1.4.0,
 is still recorded). Use this only where that is acceptable. The conda environment is needed either way, and its file
 `environment-lmproc.yml` comes from the ImProc repository at the tag.
 
@@ -519,24 +519,25 @@ python -m pytest -v tests\test_real_improc.py
 ```
 
 It fetches one small public Leica file (2 MB, from the test files of the
-[readlif](https://github.com/Arcadia-Science/readlif) project, checked by its SHA-256; set
-`IMPROC_MCP_REAL_SOURCE` to a copy of the file to use that instead) and drives the server through the MCP SDK
-client: environment, new configuration, catalogue, conversion, job status and result, the records, the check of
-the output folder and of one series, a changed output file, the cancelling of a running job, and a job that
-goes on after the client is closed. Two more tests are about calculations: a public Leica file with fluorescence lifetimes
-(36 MB, from the [test data](https://github.com/phasorpy/phasorpy-data) of the PhasorPy project; `IMPROC_MCP_REAL_LIFETIME`
-names a copy) is converted, rendered and analysed, with few settings of the fits. On Windows the server gets a `PATH` without
-the OpenMP library of LLVM for them, and with another library of the same name.
+[readlif](https://github.com/Arcadia-Science/readlif) project, checked by its SHA-256; set `IMPROC_MCP_REAL_SOURCE` to
+a copy of the file to use that instead; `python tests/public_files.py <folder>` fetches this file and the next one)
+and drives the server through the MCP SDK client: environment, new configuration, catalogue, conversion, job status
+and result, the records, the check of the output folder and of one series, a changed output file, the cancelling of a
+running job, and a job that goes on after the client is closed. Two more tests are about calculations: a public Leica
+file with fluorescence lifetimes (36 MB, from the [test data](https://github.com/phasorpy/phasorpy-data) of the
+PhasorPy project; `IMPROC_MCP_REAL_LIFETIME` names a copy) is converted, rendered and analysed, with few settings of
+the fits. On Windows the server gets a `PATH` without the OpenMP library of LLVM for them, and with another library of
+the same name.
 
 The records must name the ImProc that was tested. `IMPROC_MCP_REAL_COMMIT` says which commit that is: the full commit of
 the clone, or `none` for an ImProc installed from a wheel or from PyPI, whose records name no commit. When it is not set,
 the records may name any commit or none, and `run.log` must name the same.
 
 Continuous integration runs these tests on Linux and Windows, in an environment built with micromamba from ImProc's
-`environment-lmproc.yml`, once with ImProc at the tag `v1.3.1` and once with the code of 1.4.0 at a commit before its
-release. Each time they run twice: first with ImProc installed from the clone, then with ImProc built from the clone as a
-wheel and installed in its place, as an install from PyPI would do it. These are two files of one vendor format on a
-hosted runner; they do not replace a test on a workstation with real data.
+`environment-lmproc.yml`, once with ImProc at the tag `v1.3.1` and once at the tag `v1.4.0`. Each time they run twice:
+first with ImProc installed from the clone, then with ImProc built from the clone as a wheel and installed in its
+place, as an install from PyPI would do it. These are two files of one vendor format on a hosted runner; they do not
+replace a test on a workstation with real data.
 
 ### Tested and not tested
 
@@ -571,8 +572,8 @@ on a workstation; the page of the [release](https://github.com/PerovichLabs/ImPr
 Later changes concern what the answers say: the reasons for `plain_success` false, a source file that an earlier run found
 incomplete, and a run that ImProc 1.4.0 refuses in a copied archive. `plain_success` itself changed too: images that the
 catalogue of a job left out keep it `false` after a later run that makes no new catalogue; and after a run of `render` or
-`analyse` without `convert` it is no longer `true` in some cases in which a series had no
-verified OME-TIFF of its own. After any run it is `null` when a conversion record lies outside the roots and nothing else is known.
+`analyse` without `convert` it is no longer `true` in some cases in which a series had no verified OME-TIFF of its own. After
+any run it is `null` when a conversion record lies outside the roots and nothing else is known.
 
 With Claude Code 2.1.357 on Linux, conversions, a cut source file, a file that ends in zeros and a folder outside the
 roots were tried with two models; each time the model reported what the server had answered.

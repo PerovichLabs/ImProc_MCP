@@ -1,5 +1,5 @@
-# The ImProc that the README installs: release 1.3.1 (tag v1.3.1 on GitHub, the same code on PyPI). The server is also for 1.4.0.
+# The ImProc that the README installs: release 1.4.0 (tag v1.4.0 on GitHub, the same code on PyPI). The server is also for 1.3.1.
 # This file is the install without a clone: ImProc then records no commit (run.log reads "git None").
 # The README install, a clone at the tag with an editable install, records the commit and is the tested route.
 # Use it with --no-deps in ImProc's conda environment, which holds the packages: pip install --no-deps -r <this file>
-improc-microscopy==1.3.1
+improc-microscopy==1.4.0

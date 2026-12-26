@@ -11,20 +11,18 @@ folders, so every later test also reads what an earlier server left. The last te
 Every statement about a conversion is taken from what ImProc wrote: its exit code and its conversion records.
 """
 import datetime as dt
-import hashlib
-import http.client
 import json
 import os
 import shutil
 import sys
 import time
-import urllib.request
 
 import anyio
 import pytest
 import yaml
 
 from mcp import ClientSession, StdioServerParameters, stdio_client
+from public_files import LIFETIME, SMALL, fetch
 
 SERVER = os.environ.get("IMPROC_MCP_REAL_SERVER")
 pytestmark = pytest.mark.skipif(not SERVER, reason="IMPROC_MCP_REAL_SERVER is not set: no real ImProc to test with")
@@ -35,58 +33,13 @@ IMPROC_VERSIONS = ("1.3.1", "1.4.0")         # one of them must be installed
 # and run.log must name the same. With the value "none" (the workflow's wheel install) they must name none.
 IMPROC_COMMIT = os.environ.get("IMPROC_MCP_REAL_COMMIT", "")
 
-# A public Leica file (three XZ scans, 2 MB) from the test files of the readlif project (GPL-3.0), fetched at a
-# fixed commit when the test runs and checked by its SHA-256. It is not part of this repository.
-SOURCE_NAME = "xz-example.lif"
-SOURCE_URL = ("https://raw.githubusercontent.com/Arcadia-Science/readlif/"
-              "9bfd7e5edf1b7ac67806a0ec11223bb9368c4b20/tests/artifacts/xz-example/xz-example.lif")
-SOURCE_SHA256 = "1b69f2a44d82992d675cb7b7666c32593ea688166bc887e1f1158583cad2cb1b"
-SOURCE_BYTES = 2024563
-
-# A public Leica file with one lifetime (FLIM) image, 36 MB, from the test data of the PhasorPy project (figshare 22336594),
-# fetched and checked in the same way
-LIFETIME_NAME = "FLIM_testdata.lif"
-LIFETIME_URL = ("https://raw.githubusercontent.com/phasorpy/phasorpy-data/"
-                "e3e5dcf4c989a60a7c943dbdf5591f5b2b7221be/figshare_22336594/FLIM_testdata.lif")
-LIFETIME_SHA256 = "902d8fa6cd39da7cf062b32d43aab518fa2a851eab72b4bd8b8eca1bad591850"
-LIFETIME_BYTES = 36473836
-
 JOB_LIMIT_S = 900            # the longest one command of ImProc may take here
 
 
-FETCHED = {}                    # by SHA-256: a file that two tests use is asked for once
-
-
-def fetch(path, url=SOURCE_URL, sha256=SOURCE_SHA256, size=SOURCE_BYTES, local="IMPROC_MCP_REAL_SOURCE"):
-    """Put a source file at `path`: a copy of the file that the environment variable `local` names, or, without it, from `url`."""
-    last = None
-    for attempt in range(4):
-        try:
-            if sha256 in FETCHED:
-                data = FETCHED[sha256]
-            elif os.environ.get(local):
-                with open(os.environ[local], "rb") as fh:
-                    data = fh.read()
-            else:
-                with urllib.request.urlopen(url, timeout=120) as response:
-                    data = response.read()
-            break
-        except (OSError, http.client.HTTPException) as err:         # also a download that breaks off
-            last = err
-            time.sleep(5 * (attempt + 1))
-    else:
-        raise RuntimeError(f"{url} could not be fetched: {last}")
-    assert len(data) == size and hashlib.sha256(data).hexdigest() == sha256, \
-        "the fetched file is not the file this test was written for"
-    FETCHED[sha256] = data
-    with open(path, "wb") as fh:
-        fh.write(data)
-
-
 class Real:
-    def __init__(self, base, name=SOURCE_NAME, *where, path=None):
-        """`where`: what `fetch` is given for another file than the small one; `path`: the PATH that the client gives to
-        the server, None: that of the tests."""
+    def __init__(self, base, name=SMALL, path=None):
+        """`name`: the public file (public_files.py); `path`: the PATH that the client gives to the server, None: that of the
+        tests."""
         self.env = {"PATH": path} if path else None
         self.root = os.path.realpath(base / "root")
         self.state = os.path.realpath(base / "state")
@@ -97,7 +50,7 @@ class Real:
         for folder in (self.data, self.out, self.checks):
             os.makedirs(folder)
         self.source = os.path.join(self.data, name)
-        fetch(self.source, *where)
+        fetch(name, self.source)
         self.series = []         # entries of series_status after the conversion
 
     def talk(self, work):
@@ -188,7 +141,7 @@ def test_catalog(real):
     assert job["state"] == "finished" and job["exit_code"] == 0 and job["ok"] is True
     assert job["kind"] == "catalog" and job["start"]["method"] != "child"
     assert files["rows_total"] == 1
-    assert [os.path.basename(r["path"]) for r in series["rows"]] == [SOURCE_NAME] * series["rows_total"]
+    assert [os.path.basename(r["path"]) for r in series["rows"]] == [SMALL] * series["rows_total"]
     to_convert = [r for r in series["rows"] if r["action"] == "convert"]
     assert to_convert, "the catalogue marks no series of the file to convert"
     # the catalogue converts nothing, and the server says so
@@ -389,8 +342,7 @@ def path_of_a_workstation(folder):
 @pytest.fixture(scope="module")
 def lifetime(tmp_path_factory):
     path = path_of_a_workstation(tmp_path_factory.mktemp("path")) if sys.platform == "win32" else None
-    return Real(tmp_path_factory.mktemp("lifetime"), LIFETIME_NAME, LIFETIME_URL, LIFETIME_SHA256, LIFETIME_BYTES,
-                "IMPROC_MCP_REAL_LIFETIME", path=path)
+    return Real(tmp_path_factory.mktemp("lifetime"), LIFETIME, path=path)
 
 
 def test_the_environment_can_calculate(lifetime):

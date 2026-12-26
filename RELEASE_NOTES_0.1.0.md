@@ -19,12 +19,13 @@ Tools: `improc_environment`, `improc_new_config`, `improc_catalog`,
 ## ImProc version and how it is installed
 
 The server is for ImProc 1.3.1 (tag `v1.3.1`; on PyPI as
-`improc-microscopy==1.3.1`) and for ImProc 1.4.0. What was run with 1.4.0
-before its release ran with its code at commit
+`improc-microscopy==1.3.1`) and for ImProc 1.4.0 (tag `v1.4.0`; on PyPI as
+`improc-microscopy==1.4.0`). What was run on a workstation with the code of
+1.4.0 before its release (points 7 and 8 below) ran at commit
 `339616646e11aeae1f7e556bdfe558eeced92dc4` of ImProc or at one with the same
-files, which still calls itself 1.3.1; continuous integration now runs with
-`b5608353e9604a9effb3ae9d8afdbb1b96fa409e`, which calls itself 1.4.0. Every test listed under "Tested" below
-that names ImProc 1.3.0 ran with the server as it was for ImProc 1.3.0.
+files, which still calls itself 1.3.1; continuous integration runs at the tag.
+Every test listed under "Tested" below that names ImProc 1.3.0 ran with the
+server as it was for ImProc 1.3.0.
 
 - The documented and tested install is a clone of ImProc at the tag with an
   editable install, into the environment made from ImProc's
@@ -525,7 +526,8 @@ Tests
   and, on Linux, Claude Code 2.1.357 and the MCP Inspector 2.20.0 were used;
   VS Code, Cursor and the configuration file of Claude Desktop were not tried,
   and their configuration examples follow their documentation.
-- ImProc 1.4.0 as released: see "ImProc version and how it is installed".
+- ImProc 1.4.0 as released, on a workstation, when this was written: the page
+  of the release says what was run since. Continuous integration runs with it.
 - Windows systems where WMI process creation is forbidden by policy. It was
   simulated (point 5), and a call that WMI refuses is made by a test on
   Windows. If neither the breakaway nor the WMI start works, the job is started as a
