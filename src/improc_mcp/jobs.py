@@ -83,6 +83,27 @@ GOES_ON_TEXT = "the job goes on when the client or this server is closed; improc
 CHILD_TEXT = ("this job could not be started outside the process group of the client: it ends, without an exit "
               "code, if the client that started this server is closed before the job has ended")
 
+# The folders of a conda environment that its activation puts first on the PATH on Windows, in conda's order
+CONDA_FOLDERS = ("", r"Library\mingw-w64\bin", r"Library\usr\bin", r"Library\bin", "Scripts", "bin")
+
+
+def activated_path(python: str) -> dict:
+    """{"PATH": ...} as activation makes it, when `python` is the Python of a conda environment on Windows; else {}.
+
+    A client starts everything by its path, and nothing is activated. That is enough for most libraries, but some look for
+    others on the PATH at their first use: the libiomp5md.dll of conda-forge, which MKL needs for the first calculation
+    with matrices, passes its calls on to libomp.dll. Not found there, the process ends at once with 0xC06D007F. The
+    folders must be the first ones: another program can have a library with the same name."""
+    folder = os.path.dirname(os.path.abspath(python))
+    if os.name != "nt" or not os.path.isdir(os.path.join(folder, "conda-meta")):
+        return {}
+    first = [os.path.join(folder, part) if part else folder for part in CONDA_FOLDERS]
+    known = {os.path.normcase(path) for path in first}
+    rest = [path for path in os.environ.get("PATH", "").split(os.pathsep)
+            if path and os.path.normcase(path.rstrip("\\")) not in known]
+    return {"PATH": os.pathsep.join(first + rest)}
+
+
 _WMI_SCRIPT = (
     "$e = @(); foreach ($d in [Environment]::GetEnvironmentVariables().GetEnumerator()) "
     "{ if ($d.Key -notlike 'IMPROC_MCP_START_*') { $e += ($d.Key + '=' + $d.Value) } }; "
@@ -182,7 +203,7 @@ class JobStore:
             except FileExistsError:
                 now += dt.timedelta(microseconds=1)
         job = {"job_id": job_id, "kind": kind, "command": [str(c) for c in command], "started_utc": utc_now(),
-               "env": {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}, **details}
+               "env": {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1", **activated_path(command[0])}, **details}
         # by file, not by -m: the runner needs nothing but the standard library, and no PYTHONPATH is set that
         # the ImProc command would inherit
         runner = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_runjob.py"), folder]

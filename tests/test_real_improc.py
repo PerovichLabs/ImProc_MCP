@@ -1,24 +1,28 @@
 """
-The server against the real ImProc, through the MCP SDK client, on one small public Leica file.
+The server against the real ImProc, through the MCP SDK client, on two public Leica files: a small one, and one with
+fluorescence lifetimes, which is analysed.
 
 These tests run only when IMPROC_MCP_REAL_SERVER holds the path of the improc-mcp program of an environment
 that has ImProc with Java and Bio-Formats (see README, Tests). The client starts that program by its path,
 without an activated environment and with only the environment variables the SDK passes on, as a client
 application does. The tests run in the order they are written; each one starts a server of its own on the same
-folders, so every later test also reads what an earlier server left.
+folders, so every later test also reads what an earlier server left. The last tests have folders of their own.
 
 Every statement about a conversion is taken from what ImProc wrote: its exit code and its conversion records.
 """
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
+import shutil
 import sys
 import time
 import urllib.request
 
 import anyio
 import pytest
+import yaml
 
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
@@ -39,34 +43,45 @@ SOURCE_URL = ("https://raw.githubusercontent.com/Arcadia-Science/readlif/"
 SOURCE_SHA256 = "1b69f2a44d82992d675cb7b7666c32593ea688166bc887e1f1158583cad2cb1b"
 SOURCE_BYTES = 2024563
 
+# A public Leica file with one lifetime (FLIM) image, 36 MB, from the test data of the PhasorPy project (figshare 22336594),
+# fetched and checked in the same way
+LIFETIME_NAME = "FLIM_testdata.lif"
+LIFETIME_URL = ("https://raw.githubusercontent.com/phasorpy/phasorpy-data/"
+                "e3e5dcf4c989a60a7c943dbdf5591f5b2b7221be/figshare_22336594/FLIM_testdata.lif")
+LIFETIME_SHA256 = "902d8fa6cd39da7cf062b32d43aab518fa2a851eab72b4bd8b8eca1bad591850"
+LIFETIME_BYTES = 36473836
+
 JOB_LIMIT_S = 900            # the longest one command of ImProc may take here
 
 
-def fetch(path):
-    """Put the source file at `path`: a copy of IMPROC_MCP_REAL_SOURCE when that is set, else from SOURCE_URL."""
+def fetch(path, url=SOURCE_URL, sha256=SOURCE_SHA256, size=SOURCE_BYTES, local="IMPROC_MCP_REAL_SOURCE"):
+    """Put a source file at `path`: a copy of the file that the environment variable `local` names, or, without it, from `url`."""
     last = None
     for attempt in range(4):
         try:
-            if os.environ.get("IMPROC_MCP_REAL_SOURCE"):
-                with open(os.environ["IMPROC_MCP_REAL_SOURCE"], "rb") as fh:
+            if os.environ.get(local):
+                with open(os.environ[local], "rb") as fh:
                     data = fh.read()
             else:
-                with urllib.request.urlopen(SOURCE_URL, timeout=120) as response:
+                with urllib.request.urlopen(url, timeout=120) as response:
                     data = response.read()
             break
-        except OSError as err:
+        except (OSError, http.client.HTTPException) as err:         # also a download that breaks off
             last = err
             time.sleep(5 * (attempt + 1))
     else:
-        raise RuntimeError(f"{SOURCE_URL} could not be fetched: {last}")
-    assert len(data) == SOURCE_BYTES and hashlib.sha256(data).hexdigest() == SOURCE_SHA256, \
+        raise RuntimeError(f"{url} could not be fetched: {last}")
+    assert len(data) == size and hashlib.sha256(data).hexdigest() == sha256, \
         "the fetched file is not the file this test was written for"
     with open(path, "wb") as fh:
         fh.write(data)
 
 
 class Real:
-    def __init__(self, base):
+    def __init__(self, base, name=SOURCE_NAME, *where, path=None):
+        """`where`: what `fetch` is given for another file than the small one; `path`: the PATH that the client gives to
+        the server, None: that of the tests."""
+        self.env = {"PATH": path} if path else None
         self.root = os.path.realpath(base / "root")
         self.state = os.path.realpath(base / "state")
         self.data = os.path.join(self.root, "data")
@@ -75,13 +90,14 @@ class Real:
         self.config = os.path.join(self.root, "pipeline.yaml")
         for folder in (self.data, self.out, self.checks):
             os.makedirs(folder)
-        self.source = os.path.join(self.data, SOURCE_NAME)
-        fetch(self.source)
+        self.source = os.path.join(self.data, name)
+        fetch(self.source, *where)
         self.series = []         # entries of series_status after the conversion
 
     def talk(self, work):
         """Run `work(call)` in a client session of its own; call(tool, **arguments) returns what the tool gave."""
-        params = StdioServerParameters(command=SERVER, args=["--root", self.root, "--state-dir", self.state])
+        params = StdioServerParameters(command=SERVER, args=["--root", self.root, "--state-dir", self.state],
+                                       env=self.env)
 
         async def run():
             async with stdio_client(params) as (read, write):
@@ -289,7 +305,6 @@ def test_changed_output_is_reported(real):
     """A byte changed in a converted file: ImProc's check fails, and the server passes that on."""
     assert real.series, "no conversion to check"
     copy = os.path.join(real.root, "copy")
-    import shutil
     shutil.copytree(real.out, copy)
     victim = next(os.path.join(folder, name) for folder, _, names in os.walk(copy) for name in names
                   if name.endswith(".ome.tif"))
@@ -351,3 +366,63 @@ def test_job_goes_on_when_the_client_is_closed(real):
     assert end["series"]["records_written_by_this_job"] == {"ok": len(real.series)}
     assert end["plain_success"] is True and "later_run" not in end
     assert series["verified_ok"] == series["to_convert"] == len(real.series)
+
+
+# ------------------------------------------------- calculations: the fits and figures of the step analyse
+def path_of_a_workstation(folder):
+    """The PATH of a Windows computer that has no OpenMP library of LLVM, and another program with a library of the same name
+    instead. The MKL of ImProc's conda environment needs libomp.dll, which it finds only on the PATH. The computers of GitHub
+    have LLVM on it, so a server that forgets the folders of the environment would pass there and crash elsewhere."""
+    other = os.path.join(str(folder), "another program")
+    os.makedirs(other)
+    shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "version.dll"), os.path.join(other, "libomp.dll"))
+    return os.pathsep.join([other] + [p for p in os.environ["PATH"].split(os.pathsep) if p and not any(
+        os.path.isfile(os.path.join(p, name)) for name in ("libomp.dll", "libiomp5md.dll"))])
+
+
+@pytest.fixture(scope="module")
+def lifetime(tmp_path_factory):
+    path = path_of_a_workstation(tmp_path_factory.mktemp("path")) if sys.platform == "win32" else None
+    return Real(tmp_path_factory.mktemp("lifetime"), LIFETIME_NAME, LIFETIME_URL, LIFETIME_SHA256, LIFETIME_BYTES,
+                "IMPROC_MCP_REAL_LIFETIME", path=path)
+
+
+def test_the_environment_can_calculate(lifetime):
+    async def work(call):
+        return await call("improc_environment")
+
+    env = lifetime.talk(work)
+    print(show(env))
+    assert env["ok"] is True and env["problems"] == [] and env["matrix_calculation_works"] is True
+
+
+def test_render_and_analyse(lifetime):
+    """The step analyse fits lifetimes and draws figures, both with matrices. Few settings of the fits, to save time."""
+    async def make(call):
+        return await call("improc_new_config", config_file=lifetime.config, sources=[lifetime.data],
+                          output_root=lifetime.out, timezone="Etc/UTC")
+
+    lifetime.talk(make)
+    with open(lifetime.config, encoding="utf8") as fh:
+        config = yaml.safe_load(fh)
+    config["analysis"] = {"output_root": None, "flim": {"fit": {
+        "models": [1], "tail_models": [1], "irf_models": ["gaussian"], "n_starts": 1, "max_starts": 1, "n_workers": 1}}}
+    with open(lifetime.config, "w", encoding="utf8") as fh:
+        yaml.safe_dump(config, fh, sort_keys=False)
+
+    async def work(call):
+        job = await ended(call, await call("improc_convert", config_file=lifetime.config,
+                                           steps="catalog,convert,render,analyse", wait_seconds=50))
+        check = await ended(call, await call("improc_verify_output", target=lifetime.out, wait_seconds=50))
+        qa = await ended(call, await call("improc_qa", config_file=lifetime.config, wait_seconds=50))
+        return job, check, qa
+
+    job, check, qa = lifetime.talk(work)
+    assert job["state"] == "finished" and job["exit_code"] == 0, job["exit_code_meaning"]
+    assert job["ok"] is True and job["plain_success"] is True and job["series"]["verified_ok"] == 1
+    made = [name for folder, _, names in os.walk(lifetime.out) if os.path.basename(folder) == "analysis" for name in names]
+    print(show(sorted(made)))
+    for end in ("__flim_fits.csv", "__flim_fit_ch1.png", "__flim_fastflim_ch1.png"):
+        assert sum(name.endswith(end) for name in made) == 1, f"no file {end} of the analysis"
+    assert check["exit_code"] == 0 and check["ok"] is True, check["exit_code_meaning"]
+    assert qa["exit_code"] == 0 and qa["ok"] is True, qa["exit_code_meaning"]

@@ -26,7 +26,10 @@ says so) and "WARNED" (converted, with a warning of the second decoder in the re
 zeros or was not closed is refused when convert.on_suspect_source is "refuse"; and the configuration key fake_warnings holds
 the lines that the convert step gives as "WARNING convert: ...". The outcome "not checked" of a source file comes with a warning
 that its record does not hold when the file was converted before. The step render makes nothing and names the series that
-have no verified output, in the words of both versions."""
+have no verified output, in the words of both versions. With FAKE_IMPROC_FAULT=analyse in the environment the process crashes in
+the step analyse, which makes nothing otherwise; with =java or "=java memory" Java ends it there, with =end it crashes after
+its last file; with =worker the same words of Java stand in the console, of a worker process, and an exception of ImProc ends
+the run."""
 import argparse
 import csv
 import datetime as dt
@@ -37,6 +40,8 @@ import sys
 import time
 
 import yaml
+
+from improc import end_by_a_fault, end_by_java
 
 from . import bf
 
@@ -463,9 +468,23 @@ def main(argv):
         code = max(code, convert(cfg, work, args))
     if "render" in steps:
         render(work, args)
+    fault = os.environ.get("FAKE_IMPROC_FAULT")
+    if "analyse" in steps and fault == "analyse":
+        print(f"provenance manifest: {work}/improc_manifest.json (of a run that was stopped: the 1 file(s) that it had finished)",
+              flush=True)                                          # as ImProc 1.4.0 at the start of a run
+        end_by_a_fault()
+    if "analyse" in steps and fault in ("java", "java memory"):
+        end_by_java(memory=fault == "java memory")
+    if "analyse" in steps and fault == "worker":
+        log(work, "# A fatal error has been detected by the Java Runtime Environment:")
+        log(work, "FATAL: run stopped by an exception; traceback follows")
+        return 1
     if "report" in steps:
         report(work)
     log(work, f"end: exit code {code}")
+    if fault == "end":
+        print(f"provenance manifest: {work}/improc_manifest.json", flush=True)
+        end_by_a_fault()
     return code
 
 

@@ -122,7 +122,7 @@ short, so the answer then says "not verified" and why.) This arrangement was tes
 
 `improc-mcp-<version>.mcpb` on the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) installs
 this server in Claude Desktop without editing a configuration file. It is for Windows and Linux. It was tried in Claude
-Desktop on one Windows workstation, with one conversion; on Linux it was tested with the MCP Python SDK client only.
+Desktop on one Windows workstation, with two runs; on Linux it was tested with the MCP Python SDK client only.
 
 The extension does not contain ImProc: install ImProc with its conda environment first (see
 [Install](#install)). `improc-mcp` itself need not be installed in that environment.
@@ -222,7 +222,10 @@ activated environment.
 A client starts this program by its path. The environment is not activated, and a client built on the MCP SDK
 passes on only a few environment variables (on Windows among them `PATH`, `TEMP`, `USERPROFILE`, `APPDATA` and
 `SYSTEMROOT`), not the ones of the shell you work in. This is enough: ImProc looks for Java and the Bio-Formats
-jar inside the environment its Python belongs to, not in the activated one. Whatever else must be set
+jar inside the environment its Python belongs to, not in the activated one. On Windows the calculations with matrices, which
+the step `analyse` needs for its fits and figures, need the folders of the conda environment on the `PATH` too, and before all
+others; without them the process crashes. The server therefore starts every command of ImProc with the `PATH` that the
+activation of its environment would give, and `improc_environment` tries a small calculation in the same way. Whatever else must be set
 (`IMPROC_MCP_ROOTS`, `IMPROC_MCP_STATE_DIR`, ImProc's `LMPROC_BF_JAR` and `LMPROC_JVM`) goes into the `env`
 block of the client's configuration, next to `command` and `args`. Call `improc_environment` once from the
 client: it reports what the server finds when started that way.
@@ -231,7 +234,7 @@ client: it reports what the server finds when started that way.
 
 | Tool | What it does | ImProc command |
 |---|---|---|
-| `improc_environment` | Versions, roots, and whether Java and Bio-Formats are found | (lookup, Java is not started) |
+| `improc_environment` | Versions, roots, whether Java and Bio-Formats are found, and whether NumPy can calculate | (lookup and one small calculation, Java is not started) |
 | `improc_new_config` | Writes a run configuration from ImProc's template; never overwrites | `python -m improc templates lmproc` |
 | `improc_catalog` | Lists files and series and what a conversion would do; converts nothing | `python -m lmproc --config ... --steps catalog` |
 | `improc_convert` | Starts a run of the given steps in the background, by default `catalog,convert` (`steps`, `jobs`, `match`, `match_base`, `limit`, `force`) | `python -m lmproc --config ... --steps ... [--jobs N]` |
@@ -326,10 +329,22 @@ Passed through from ImProc, with the meaning as text in `exit_code_meaning`.
 | `improc_verify_series` | verified | not verified: the pixels, or only metadata such as channel names (the lines `FAIL` say which), or the OME-TIFF could not be read to its end | nothing was verified, for example because a file cannot be read (also an OME-TIFF that is cut very short) |
 | `improc_qa` | every series in scope converted and analysed (what the catalogue holds back or leaves out is not in scope) | at least one was not, or its analysis is not of the present image (1.4.0); the scope is empty; a table of the steps `render` or `analyse` is not there and nothing was checked; or only the manifest of the check could not be written (1.4.0) | nothing was checked |
 
-A run that is stopped with Ctrl+C ends with exit code 130 and is failed. One that is ended in another way is failed too, with
-another number: on Linux for example 143 (ImProc 1.3.1) or -15 (1.4.0) after `kill`, and `exit_code_meaning` then says that
-ImProc does not document it; on Windows it can be 1, which is also the code of a run in which an item failed.
-`improc_cancel_job` gives the state `cancelled`, whatever the number is.
+A run that is stopped with Ctrl+C ends with exit code 130 and is failed. One that the operating system ended is failed too, with
+another number, and `exit_code_meaning` then begins with one of these words, followed by the number and what it means:
+
+- `CRASHED`: on Windows for example 3228369023, which Windows writes 0xC06D007F, or 1 when Java says in the console that it
+  ended the process; on Linux -11 or -6;
+- `KILLED`: -9, on Linux for example when the memory ran out;
+- `STOPPED FROM OUTSIDE`: on Linux for example 143 (ImProc 1.3.1) or -15 (1.4.0) after `kill`; on Windows 3221225786
+  (0xC000013A) after its console was closed.
+
+On Windows a process that is stopped with the Task Manager or `taskkill` ends with 1, which is also the code of a run in which
+an item failed: the answer then has none of these words, and no line behind `ImProc says:`. `improc_cancel_job` gives the state
+`cancelled`, whatever the number is.
+
+After such an end of a run the answer says what to do, and says so when the run wrote no manifest. That is usual after a crash:
+`improc_verify_output` then has nothing to check, or only the files of earlier runs. After such an end of a check it says that
+this is not a result.
 
 `improc_qa` with ImProc 1.3.1 reads only the status in the records: exit code 0 does not say that every OME-TIFF and figure is
 there, or that an analysis is of the present image. ImProc 1.4.0 looks at that too.
@@ -495,7 +510,10 @@ It fetches one small public Leica file (2 MB, from the test files of the
 `IMPROC_MCP_REAL_SOURCE` to a copy of the file to use that instead) and drives the server through the MCP SDK
 client: environment, new configuration, catalogue, conversion, job status and result, the records, the check of
 the output folder and of one series, a changed output file, the cancelling of a running job, and a job that
-goes on after the client is closed.
+goes on after the client is closed. Two more tests are about calculations: a public Leica file with fluorescence lifetimes
+(36 MB, from the [test data](https://github.com/phasorpy/phasorpy-data) of the PhasorPy project; `IMPROC_MCP_REAL_LIFETIME`
+names a copy) is converted, rendered and analysed, with few settings of the fits. On Windows the server gets a `PATH` without
+the OpenMP library of LLVM for them, and with another library of the same name.
 
 The records must name the ImProc that was tested. `IMPROC_MCP_REAL_COMMIT` says which commit that is: the full commit of
 the clone, or `none` for an ImProc installed from a wheel or from PyPI, whose records name no commit. When it is not set,
@@ -504,13 +522,13 @@ the records may name any commit or none, and `run.log` must name the same.
 Continuous integration runs these tests on Linux and Windows, in an environment built with micromamba from ImProc's
 `environment-lmproc.yml`, once with ImProc at the tag `v1.3.1` and once with the code of 1.4.0 at a commit before its
 release. Each time they run twice: first with ImProc installed from the clone, then with ImProc built from the clone as a
-wheel and installed in its place, as an install from PyPI would do it. This is one small file of one vendor format on a
-hosted runner; it does not replace a test on a workstation with real data.
+wheel and installed in its place, as an install from PyPI would do it. These are two files of one vendor format on a
+hosted runner; they do not replace a test on a workstation with real data.
 
 ### Tested and not tested
 
-Earlier states of the server's code were tested on Windows workstations, the last four of them at the commits below;
-every step passed at the first two and at the last.
+Earlier states of the server's code were tested on Windows workstations, the last five of them at the commits below;
+every step passed at the first two and at the fourth.
 [RELEASE_NOTES_0.1.0.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/RELEASE_NOTES_0.1.0.md) says what was
 run, and lists every later change to the server's code. A version is tagged only after its own commit has been tested
 on a workstation; the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) says what was run.
@@ -529,11 +547,13 @@ on a workstation; the page of the [release](https://github.com/PerovichLabs/ImPr
   back in five runs of the server's tests nor in a test made for it, and the Claude Desktop extension was installed and
   used (Claude Desktop 19.56994.1.0). A conversion started there went on when Claude Desktop was closed, and was found
   again after the next start.
+- `9aecd0b82e1853409413596b969caf6547cc10b7fcf901aabb33ce2a561e50f5`, with ImProc 1.3.1 from PyPI and with the code of 1.4.0
+  before its release: conversions, the server's tests and a start that Windows Management Instrumentation refuses passed. A run
+  of `catalog,convert,render,analyse` started in Claude Desktop (20.3155.1.0) went on when it was closed, and then crashed in
+  `analyse`: the environment of ImProc was not activated, and its NumPy did not find a library (see "Client configuration").
 
-Later changes: what the server says about ImProc 1.4.0, and what it says about how a job was started, about a job that never
-reported, about an OME-TIFF that is missing and about what a run left out. How it opens files did not change, and how it starts
-jobs only for a start through Windows Management Instrumentation that Windows refuses. The answers were compared with what
-ImProc 1.3.1 and the code of 1.4.0 did in the same made-up cases, on Linux.
+Later changes: the `PATH` with which the server starts ImProc on Windows, the calculation in `improc_environment`, and what is
+said of a run or check that crashed. A test with the real ImProc that crashed in the same way on a hosted runner passes now.
 
 With Claude Code 2.1.357 on Linux, conversions, a cut source file, a file that ends in zeros and a folder outside the
 roots were tried with two models; each time the model reported what the server had answered.
@@ -549,7 +569,9 @@ Not tested, unless the page of the release says otherwise:
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
 - macOS;
 - real `.ims` and `.oif` files through the server;
-- the steps `render` and `analyse` and `improc_qa` after them, beyond one small file and made-up ones on Linux;
+- the steps `render` and `analyse`, beyond one lifetime file on Linux and Windows, one run of 7 series on a workstation (an
+  earlier state of the server, started with the `PATH` of the activated environment), and one small file and made-up ones on
+  Linux; `improc_qa` after them, beyond the same files without that run;
 - a conversion from a configuration that holds paths in the `\\?\` form.
 
 ## Citation

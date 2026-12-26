@@ -3,7 +3,7 @@ import json
 import os
 import sys
 
-from . import __version__
+from . import __version__, end_by_a_fault
 
 TEMPLATE = """\
 # stand-in template
@@ -35,6 +35,8 @@ def main(argv):
             fh.write(TEMPLATE)
         return 0
     if argv and argv[0] == "verify" and len(argv) >= 2:
+        if os.environ.get("FAKE_IMPROC_FAULT") == "verify":
+            end_by_a_fault()
         target = argv[1]
         if os.path.isfile(target):
             manifests = [target]

@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -25,7 +26,7 @@ import yaml
 from . import IMPROC_VERSIONS, __version__, records
 from ._runjob import (LOCK_NAME, close_lock, lock_text, log_mark, open_to_read, patiently, table_stamps,
                       take_lock)
-from .jobs import CANCELLED, FINISHED, LOST, RUNNING, JobError, JobStore, read_tail
+from .jobs import CANCELLED, FINISHED, LOST, RUNNING, JobError, JobStore, activated_path, read_tail
 from .roots import OutsideRoots, Roots
 
 MAX_WAIT = 50.0            # seconds one tool call waits for a job at most; clients time a call out near one minute
@@ -120,9 +121,44 @@ MEANWHILE = (". Job {job} was at work on this folder during the check: a file th
 STOPPED_THERE = (". A run in this folder was stopped before its end, or goes on (see console_notes): files that it made again "
                  "count as CHANGED or MISSING, and that is no damage. Run the same steps to their end, with force if that run "
                  "had it, then check again")
-STOPPED_JOB = (". Job {job}, a run with force on this folder, was stopped before its end: with ImProc 1.3.1 a file that it had "
+STOPPED_JOB = (". Job {job}, a run with force on this folder, did not come to its end: with ImProc 1.3.1 a file that it had "
                "made again counts as CHANGED here, or as MISSING. That is no damage, but this check cannot tell it from damage. "
                "Run the same steps with force to their end, then check again")
+# Exit codes with which Windows ends a process for a fault, those to be expected of Python, Java and their libraries
+WINDOWS_FAULTS = {
+    0xC0000005: "access violation",
+    0xC0000017: "out of memory",
+    0xC00000FD: "stack overflow",
+    0xC0000135: "a library was not found at the start",
+    0xC0000139: "a function was not found in a library at the start",
+    0xC0000142: "a library could not be started",
+    0xC0000374: "damaged heap",
+    0xC0000409: "a library stopped the process for an error in it",
+    0xC06D007E: "a library was not found when it was needed first",
+    0xC06D007F: "a function was not found in a library when it was needed first",
+    0xE06D7363: "an error in a C++ library that nothing caught",
+}
+# What Java says before it ends the process; on Windows that is then exit code 1, which is also ImProc's for a failed item
+JAVA_CRASHED = ("A fatal error has been detected by the Java Runtime Environment",
+                "There is insufficient memory for the Java Runtime Environment to continue")
+JAVA_ENDED = ("CRASHED: Java ended the process, for an error in it or because the memory ran out, not ImProc (exit code 1; see "
+              "console_tail)")
+# ImProc stopped itself, and then writes its manifests without a line about them
+OWN_ERROR = "FATAL: run stopped by an exception"
+OWN_STOP = "catalog stopped: "
+WINDOWS_STOPS = {0xC000013A: "Ctrl+C, or its console was closed", 0x40010004: "for example at the end of the Windows session"}
+RUN_ENDED = (". The run counts as failed{manifest}. A series whose record says ok is converted and verified all "
+             "the same. What to do: the last lines of console_tail and run_log_tail say how far the run came; call "
+             "improc_environment, which tries a calculation in the same way; when the cause is gone, start the same steps "
+             "again{force}")
+WROTE_NONE = ". It wrote no manifest"
+NO_MANIFEST = (": what it made is listed nowhere, and improc_verify_output finds nothing to check in the output folder (exit "
+               "code 2)")
+OLD_MANIFEST = (": those in the output folder are of earlier runs and do not list what this run made, so improc_verify_output "
+                "can give a file that it replaced as CHANGED or MISSING")
+CHECK_ENDED = (". This is not a result: run the check again. Nothing is known about a file that no line of console_tail names, "
+               "unless the last line gives the counts or the verdict of the whole check. improc_environment tries a calculation "
+               "in the same way as a check runs")
 # A line of ImProc's console that warns: "WARNING ...", behind the time and the number of the file, or behind another sentence
 WARNS = re.compile(r"(\[[^]]*\] )*(improc: )?WARNING\b|.*\. WARNING: ")
 STEP_WARNS = re.compile(r"(\[[^]]*\] )*WARNING( [a-z]+)?: ")                  # of a whole step, not of one file or series
@@ -177,6 +213,17 @@ for key, name in (("bioformats_jar", "find_bioformats_jar"), ("jvm", "find_jvm")
 print("IMPROC_MCP_PROBE " + json.dumps(out))
 """
 
+# a solution of equations and a product of matrices: what the fits of ImProc and every figure of matplotlib need. Ends with 97
+# for a wrong result (OpenMP ends a process with 3); the process crashes when NumPy does not find the libraries that it
+# calculates with
+CALCULATION = """
+import sys
+import numpy
+matrix = numpy.arange(4096.0).reshape(64, 64) + 4096 * numpy.eye(64)
+ones = numpy.linalg.solve(matrix, matrix @ numpy.ones(64))
+sys.exit(0 if abs(ones - 1).max() < 1e-6 else 97)
+"""
+
 # ends with 3 when this Python does not know the time zone; without any time zone data (Windows without the package
 # tzdata) nothing can be said about the name, and it is left to ImProc
 HAS_ZONE = """
@@ -204,15 +251,20 @@ def size(path: str):
         return None
 
 
-def overlap(one, other) -> bool:
-    """Whether one of two folders is the other one or lies inside it."""
+def lies_in(one, other) -> bool:
+    """Whether a folder is the other one or lies inside it."""
     if not one or not other:
         return False
     keys = [os.path.normcase(os.path.realpath(p)) for p in (one, other)]
     try:
-        return os.path.commonpath(keys) in keys
+        return os.path.commonpath(keys) == keys[1]
     except ValueError:                           # on different drives
         return False
+
+
+def overlap(one, other) -> bool:
+    """Whether one of two folders is the other one or lies inside it."""
+    return lies_in(one, other) or lies_in(other, one)
 
 
 def ran_nothing(job: dict) -> bool:
@@ -229,9 +281,47 @@ def middle_out(text: str, most: int = 1500) -> str:
 def meaning(kind: str, code) -> str:
     if code is None:
         return "no exit code was recorded"
-    table = CODES.get(kind, {})
-    return table.get(code, f"{code} is not an exit code that ImProc documents for this command: the process "
-                           "ended in another way (stopped from outside, or an error outside ImProc); failed")
+    return CODES.get(kind, {}).get(code) or (
+        f"{code} is not an exit code that ImProc documents for this command: the process ended in another way (stopped from "
+        "outside, or an error outside ImProc); failed")
+
+
+def how_it_ended(code) -> str | None:
+    """How a process ended that the operating system ended, by its exit code; None for a code that a program gives itself.
+    A negative code is a signal (Linux, macOS); Java ends the process of ImProc 1.3.1 with 129 or 143 for SIGHUP or SIGTERM."""
+    if not isinstance(code, int):
+        return None
+    if code < 0 or code in (129, 143) and os.name != "nt":
+        number = -code if code < 0 else code - 128
+        try:
+            name = signal.Signals(number).name
+        except ValueError:
+            name = f"signal {number}"
+        if name in ("SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM"):
+            return f"STOPPED FROM OUTSIDE: the process was ended by {name} (exit code {code})"
+        if name == "SIGKILL":
+            return (f"KILLED: the process was ended by SIGKILL (exit code {code}), by hand or by the system, for example because "
+                    "the memory ran out")
+        return f"CRASHED: the process was ended by {name} (exit code {code}), not by ImProc"
+    if code in WINDOWS_STOPS:
+        return f"STOPPED FROM OUTSIDE: Windows ended the process ({WINDOWS_STOPS[code]}; exit code {code} = 0x{code:08X})"
+    if 0x80000000 <= code < 0xF0000000:                # above: small negative numbers that a program can give itself
+        fault = WINDOWS_FAULTS.get(code)
+        return (f"CRASHED: Windows ended the process, not ImProc (exit code {code} = 0x{code:08X}"
+                + (f": {fault})" if fault else ")"))
+    return None
+
+
+def manifest_stamps(*folders) -> dict:
+    """Time and size of the manifest that ImProc writes into each of these folders at the end of a run; see table_stamps."""
+    out = {}
+    for folder in folders:
+        try:
+            st = os.stat(os.path.join(folder, "improc_manifest.json"))
+            out[folder] = f"{st.st_mtime_ns} {st.st_size}"
+        except OSError:
+            out[folder] = None
+    return out
 
 
 class Api:
@@ -242,7 +332,8 @@ class Api:
         if os.path.dirname(self.python):         # jobs run in a folder of their own: a relative path would not do
             self.python = os.path.abspath(self.python)
         else:                                    # a bare name: Windows would look beside this server's Python first
-            self.python = shutil.which(self.python) or self.python
+            beside = os.path.dirname(sys.executable) if os.name == "nt" else ""       # and would find it there
+            self.python = shutil.which(self.python) or beside and shutil.which(self.python, path=beside) or self.python
 
     # ------------------------------------------------------------------ helpers
     def _config(self, config_file: str) -> tuple:
@@ -267,7 +358,8 @@ class Api:
         `improc` folder (a clone of ImProc) which Python would then find here and not in the jobs."""
         return subprocess.run([self.python, *args], capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL, encoding="utf8", errors="replace", cwd=self.jobs.state_dir,
-                              env=dict(os.environ, PYTHONUTF8="1"))        # as the jobs: a path can hold any letter
+                              # as the jobs: a path can hold any letter
+                              env=dict(os.environ, PYTHONUTF8="1", **activated_path(self.python)))
 
     def _needs_improc(self) -> None:
         """Refuse a run when the chosen Python has no ImProc. Python itself then ends `-m improc verify` with exit
@@ -312,7 +404,8 @@ class Api:
             if kind in PIPELINE_KINDS:
                 log = os.path.join(work_dir, "run.log")
                 details.update(run_log=log, run_log_offset=os.path.getsize(log) if os.path.isfile(log) else 0,
-                               tables_before=table_stamps(work_dir))
+                               tables_before=table_stamps(work_dir),
+                               manifests_before=manifest_stamps(work_dir, details["output_root"]))
         job = self.jobs.start(kind, command, details)
         # the checks above are part of the time that the client waits
         return self.job_result(job["job_id"], wait_seconds=float(wait_seconds) - (time.monotonic() - begun))
@@ -320,7 +413,8 @@ class Api:
     def _describe(self, job: dict, tail_lines: int) -> dict:
         """What a client is told about a job: its state and exit code as they are, what the code means, the last
         lines of its output and, for a run, what the records and tables of ImProc say about it."""
-        out = {k: v for k, v in job.items() if k not in ("tables_before", "tables_after", "run_log_end", "run_log_mark")}
+        out = {k: v for k, v in job.items() if k not in ("tables_before", "tables_after", "manifests_before", "run_log_end",
+                                                         "run_log_mark")}
         kind, state, code = job["kind"], job["state"], job.get("exit_code")
         forced = "--force" in (job.get("command") or [])
         out["ok"] = state == FINISHED and code == 0
@@ -332,7 +426,9 @@ class Api:
             out["exit_code_meaning"] = ("no result yet: the job has not reported (see note)" if job.get("note") else
                                         "still running: no result yet")
         elif state == FINISHED:
-            out["exit_code_meaning"] = meaning(kind, code) if code is not None else job.get("error", "")
+            how = how_it_ended(code)
+            out["exit_code_meaning"] = (job.get("error", "") if code is None else meaning(kind, code) if not how else
+                                        how + (self._after_a_crash(job, forced) if kind in PIPELINE_KINDS else CHECK_ENDED))
         elif state == CANCELLED:
             out["exit_code_meaning"] = "cancelled on request; failed." + (
                 " This is not a result: nothing is known from it" if kind != "convert" else FORCED_TEXT if forced else
@@ -378,11 +474,39 @@ class Api:
             why = [line[line.index("exit code 1: "):] for line in self._said(job, "exit code 1: ") or ()]
             if why:
                 out["exit_code_meaning"] += ". ImProc says: " + middle_out("; ".join(why[-2:]))
+            elif self._java_ended(job):
+                out["exit_code_meaning"] = JAVA_ENDED + self._after_a_crash(job, forced)
         if kind in PIPELINE_KINDS and job.get("work_dir"):
             self._describe_run(job, out, forced)
         if kind in PIPELINE_KINDS:
             self._what_improc_warned_of(job, out)
         return records.shorten(out)
+
+    def _java_ended(self, job: dict) -> bool:
+        """Whether Java ended the process of a run with exit code 1. A worker of --jobs can also end so while the run goes on:
+        ImProc then says at the end why its exit code is 1, or that an exception stopped it."""
+        return bool(job.get("exit_code") == 1 and any(self._said(job, text) for text in JAVA_CRASHED)
+                    and not self._said(job, "exit code 1: ") and not self._said(job, OWN_ERROR))
+
+    def _wrote_manifests(self, job: dict) -> bool | None:
+        """Whether a run wrote its manifests, by its own console lines: a process can also crash after its last file. At its
+        start ImProc 1.4.0 writes those of an earlier run that was stopped, which are not meant. None: not known."""
+        said = self._said(job, "provenance manifest: ")
+        if said is None:
+            return None
+        return any(line.startswith("provenance manifest: ") and "(of a run that was stopped" not in line for line in said
+                   ) or bool(self._said(job, OWN_ERROR) or self._said(job, OWN_STOP))
+
+    def _after_a_crash(self, job: dict, forced: bool) -> str:
+        """What is to be said of a run that the operating system ended."""
+        manifest, before = "", job.get("manifests_before")
+        if self._wrote_manifests(job) is False:
+            manifest = WROTE_NONE
+            if before and before == manifest_stamps(*before):      # the folders are as they were: the check finds what it did
+                manifest += OLD_MANIFEST if any(stamp and lies_in(folder, job.get("output_root"))
+                                                for folder, stamp in before.items()) else NO_MANIFEST
+        return RUN_ENDED.format(manifest=manifest, force=", with force as this run" if forced else "") + (
+            "." + FORCED_TEXT if forced else "")
 
     def _said(self, job: dict, text: str) -> list | None:
         """The lines with a text in the console output of a job; None when it cannot be read just now."""
@@ -467,13 +591,16 @@ class Api:
         return False
 
     def _stopped_run(self, check: dict) -> str | None:
-        """The last run with force before a check, if it was stopped. It may have replaced files of the checked folder which
-        the manifests still list as they were: a later run without force keeps those files and does not list them again."""
+        """The last run with force before a check, if it was stopped or crashed before it wrote its manifests. It may have
+        replaced files of the checked folder which the manifests still list as they were: a later run without force keeps
+        those files and does not list them again."""
         target = check.get("target")
         last = next((j for j in self.jobs.list() if j["job_id"] < check["job_id"] and j["kind"] == "convert"
                      and "--force" in j["command"] and not ran_nothing(j)
                      and (overlap(target, j.get("output_root")) or overlap(target, j.get("work_dir")))), None)
-        return last["job_id"] if last and (last["state"] in (CANCELLED, LOST) or last.get("exit_code") == 130) else None
+        stopped = last and last["state"] != RUNNING and (
+            last["state"] in (CANCELLED, LOST) or last.get("exit_code") not in (0, 1, 2) or self._java_ended(last))
+        return last["job_id"] if stopped and not self._wrote_manifests(last) else None
 
     def _describe_run(self, job: dict, out: dict, forced: bool) -> None:
         """Add to `out` what ImProc's records and tables say about a catalogue or conversion."""
@@ -688,7 +815,8 @@ class Api:
 
     # ------------------------------------------------------------------ environment
     def environment(self) -> dict:
-        """Versions, and whether ImProc's environment has Java and Bio-Formats (no Java is started)."""
+        """Versions, whether ImProc's environment has Java and Bio-Formats (no Java is started), and whether its NumPy can
+        calculate."""
         out = {"improc_mcp_version": __version__, "improc_versions_expected": list(IMPROC_VERSIONS),
                "improc_python": self.python, "roots": self.roots.folders, "state_dir": self.jobs.state_dir}
         try:
@@ -714,6 +842,11 @@ class Api:
         if not probe.get("jvm"):
             problems.append(f"Java not found: {probe.get('jvm_error')}")
         out["java_and_bioformats_present"] = bool(probe.get("bioformats_jar") and probe.get("jvm"))
+        if probe.get("improc_version"):
+            wrong = self._cannot_calculate()
+            out["matrix_calculation_works"] = not wrong
+            if wrong:
+                problems.append(wrong)
         out["ok"] = not problems
         out["problems"] = problems
         if not out["java_and_bioformats_present"]:
@@ -724,6 +857,27 @@ class Api:
             out["consequence"] = ("nothing can be catalogued, converted or checked without ImProc; only existing "
                                   "records can be read. Set IMPROC_MCP_PYTHON to the Python of ImProc's environment")
         return out
+
+    def _cannot_calculate(self) -> str | None:
+        """What is wrong when a small calculation with matrices does not work. In a process of its own, started as a job is:
+        NumPy without its libraries does not raise an error, the process crashes."""
+        try:
+            run = self._ask_python("-c", CALCULATION, timeout=120)
+        except subprocess.TimeoutExpired as err:
+            what = f"it did not end within {err.timeout:.0f} s"
+        except OSError as err:
+            what = f"it could not be started: {err}"
+        else:
+            if run.returncode == 0:
+                return None
+            said = [line for line in run.stderr.splitlines() if line.strip()] or ["nothing was said"]
+            why = next((line for line in said if "OMP: Error" in line), said[-1])       # the last line is then only a hint
+            what = how_it_ended(run.returncode) or (
+                "it gave a wrong result" if run.returncode == 97 else f"it ended with exit code {run.returncode} ({why[:500]})")
+        return (f"a small calculation with matrices (NumPy) does not work: {what}. The step analyse needs such calculations for "
+                f"its fits and figures, and a run would end there at the latest. {self.python} has no NumPy, or one that does "
+                "not find its libraries: IMPROC_MCP_PYTHON (or --python) must name the Python of ImProc's own environment; if it "
+                "does, make that environment again as ImProc's instructions say")
 
     # ------------------------------------------------------------------ configuration
     def new_config(self, config_file: str, sources: list, output_root: str, timezone: str,

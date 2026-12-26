@@ -42,7 +42,7 @@ does not provide them.
 ## Tested
 
 Points 1 and 2 ran on hosted continuous integration runners, Linux and
-Windows; points 3 to 6 on Windows workstations.
+Windows; points 3 to 7 on Windows workstations.
 
 The tested commit of the server's code is
 `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`
@@ -53,8 +53,8 @@ Changes to the server's code after that commit, for ImProc 1.3.1 and, under
 "After 2e3d7437", for ImProc 1.4.0 too. They were tested at commit
 `38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800` on two
 Windows workstations with the Python code of ImProc 1.3.1 (every step
-passed), except those under "After 38e30f01", "After 075df14d" and "After
-2e3d7437" below:
+passed), except those under "After 38e30f01", "After 075df14d", "After
+2e3d7437" and "After 9aecd0b8" below:
 
 - `__init__.py`: the server is for ImProc 1.3.1. `improc_environment` reports
   another version as a problem; the server does not refuse it.
@@ -72,6 +72,40 @@ passed), except those under "After 38e30f01", "After 075df14d" and "After
 - New tool `improc_check_sources`
   (`python -m lmproc.tools.check_sources <paths> [--counts]`, reads only).
 - `server.py`: the tool descriptions and the instructions say the above.
+
+After 9aecd0b8, the state that point 7 tested. How a job is started and how
+the server opens files did not change:
+
+- On Windows every command of ImProc, and every question to its Python, gets
+  the `PATH` that the activation of its conda environment would give: the
+  folders of the environment, in the order of conda, before all others. The
+  NumPy of the environment calculates with MKL, whose OpenMP library
+  (`libiomp5md.dll` of conda-forge) passes its calls on to `libomp.dll`, and
+  that is looked for on the `PATH`. When it was not there, or when another
+  program had one of the same name, the first calculation with matrices ended
+  the process with 0xC06D007F: the fits and figures of the step `analyse`, for
+  every kind of image. Cataloguing, converting and rendering were not
+  concerned, nor was an environment whose NumPy comes from PyPI. The runners of
+  the continuous integration have a `libomp.dll` of LLVM on their `PATH`, so
+  the fault did not show there. Python environments that are not of conda and
+  other systems get the `PATH` as it is.
+- `improc_environment` lets ImProc's Python do a small calculation with
+  matrices, in a process of its own (`matrix_calculation_works`). A crash
+  there is a problem, and `ok` is false. Before, it said `ok` for an
+  environment in which `analyse` crashed.
+- `exit_code_meaning` begins with `CRASHED`, `KILLED` or `STOPPED FROM
+  OUTSIDE` when the operating system ended the process, and gives the code as
+  Windows writes it, or the signal; also when Java ended it with exit code 1
+  and said so. Of a run it says what to do, and says so when the run wrote no
+  manifest; of a check, that this is not a result. Before, it said only that
+  ImProc does not document the code.
+- `improc_verify_output` names a run with `force` that crashed before it wrote
+  its manifests, as one that was stopped.
+- Tests with the real ImProc: a public file with fluorescence lifetimes is
+  converted, rendered and analysed, and checked with `improc_verify_output`
+  and `improc_qa`. On Windows the server is given a `PATH` without LLVM and
+  with another library named `libomp.dll`. With the server of point 7 this test
+  fails there with 0xC06D007F, for both versions of ImProc.
 
 After 2e3d7437, the state that point 6 tested. How the server opens files did
 not change, and how it starts jobs only for a start that Windows refuses; what
@@ -283,7 +317,7 @@ Tests
   speed of the computer: its command ends when the process that watches it
   has tried three times. Tests that look at a run while it goes on hold the
   stand-in at a chosen point.
-- Continuous integration runs the ten tests with the real ImProc twice, with
+- Continuous integration runs the tests with the real ImProc twice, with
   ImProc installed from the clone at the tag and from a wheel built from it.
   `IMPROC_MCP_REAL_COMMIT` says which commit the records must name (`none`
   for the wheel).
@@ -388,6 +422,23 @@ Tests
      the SDK client is the one with a wide margin. After the installation the
      extension was off until it was switched on by hand.
 
+7. The same workstation, at commit
+   `9aecd0b82e1853409413596b969caf6547cc10b7fcf901aabb33ce2a561e50f5`, with
+   ImProc 1.3.1 from PyPI and with the code of 1.4.0 before its release:
+   - with each, a run of 7 series went on after the client was closed
+     (`start.method` `wmi`), 7 of 7 verified;
+   - WMI refused, simulated: the job was started as an ordinary child process
+     and said so;
+   - the server's tests: 214 passed and 4 skipped with the code of 1.4.0, and
+     the 10 tests with the real ImProc passed with 1.3.1 too;
+   - Claude Desktop 20.3155.1.0 with the extension file: a run of
+     `catalog,convert,render,analyse` went on after Claude Desktop was closed.
+     Its 7 series were converted and rendered, and then the process crashed in
+     `analyse` (exit code 3228369023), 85 s after Claude Desktop was closed.
+     The same run ended with exit code 0 when the server was started with the
+     `PATH` of the activated environment. The fault is described under "After
+     9aecd0b8".
+
 ### Found by the run with the real ImProc and corrected
 
 - On Windows the first start of a job took about 30 s. The server showed a
@@ -427,12 +478,14 @@ Tests
 - A conversion from a configuration that holds paths in the `\\?\` form.
 - Removable drives, as source, output or state folder.
 - Large files, files with many series, and long conversions (hours). The
-  hosted runners read one Leica LIF file only.
+  hosted runners read two Leica LIF files only.
 - `jobs` above 1.
 - `improc_convert` with the render and analyse steps, and `improc_qa` after
-  them: no test uses them with the real ImProc. They were run by hand on
-  Linux with one small file and with made-up `.czi` files. The report step is
-  tested against the stand-in only.
+  them, on more than a few files: the tests use one lifetime file, on Linux
+  and Windows. They were run by hand on Linux with one small file and with
+  made-up `.czi` files, and render and analyse once with 7 series on a
+  workstation (point 7, with the `PATH` of the activated environment). The
+  report step is tested against the stand-in only.
 - Real `.ims` and `.oif` files.
 - macOS.
 

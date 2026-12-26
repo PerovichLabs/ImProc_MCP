@@ -397,7 +397,7 @@ def test_a_folder_in_which_a_run_with_force_was_stopped(site):
             site.api.convert(site.config, wait_seconds=WAIT, **more)
         run = site.api.verify_output(site.out, wait_seconds=WAIT)
         assert run["exit_code"] == 1 and "console_notes" not in run
-        assert f"Job {forced['job_id']}, a run with force on this folder, was stopped" in run["exit_code_meaning"]
+        assert f"Job {forced['job_id']}, a run with force on this folder, did not come to its end" in run["exit_code_meaning"]
     assert site.api.convert(site.config, force=True, wait_seconds=WAIT)["exit_code"] == 0
     with open(out_file(site, "a"), "ab") as fh:
         fh.write(b"damaged")

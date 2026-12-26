@@ -43,7 +43,7 @@
     }
   },
   "tools": [
-    {"name": "improc_environment", "description": "Versions, the allowed folders, and whether Java and Bio-Formats are found"},
+    {"name": "improc_environment", "description": "Versions, the allowed folders, whether Java and Bio-Formats are found, and whether NumPy can calculate"},
     {"name": "improc_check_sources", "description": "Checks vendor files for being complete; reads only"},
     {"name": "improc_new_config", "description": "Writes a new run configuration from ImProc's template; never overwrites a file"},
     {"name": "improc_catalog", "description": "Lists the files and series of the source folders; converts nothing"},
