@@ -8,10 +8,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        env: [yml]
+        improc: [v1.3.1, 339616646e11aeae1f7e556bdfe558eeced92dc4]
     env:
       PYTHONUTF8: "1"
-      IMPROC_REF: 339616646e11aeae1f7e556bdfe558eeced92dc4
+      IMPROC_REF: ${{ matrix.improc }}
     steps:
       - name: Check out
         shell: bash
@@ -30,21 +30,15 @@ jobs:
         run: |
           python -m pip install --no-deps -e ../ImProc
           python -c "import sys; print('LMPROC_PYTHON=' + sys.executable)" >> "$GITHUB_ENV"
-      - name: The environment of the lock file
-        if: matrix.env == 'lock'
+      # The server of this branch (src) is the one before the correction: the test with the step analyse must fail here, by
+      # the crash 0xC06D007F, and pass with the corrected server (branch launch-0.1.0, workflow "tests").
+      - name: The server before the correction, started by its path
         shell: bash
         run: |
-          grep -vE '^#|==|^ *$' ../ImProc/environment-lmproc.lock.txt | tr -d '\r' > conda.txt
-          grep '==' ../ImProc/environment-lmproc.lock.txt | grep -v '^#' | tr -d '\r' > pip.txt
-          wc -l conda.txt pip.txt
-          "$MAMBA_EXE" create -y -n lock -c conda-forge -c bioconda --file conda.txt
-          P="$(cygpath -w "$HOME")\\micromamba\\envs\\lock\\python.exe"
-          "$P" -m pip install --no-deps -r pip.txt
-          "$P" -m pip install --no-deps -e ../ImProc
-          echo "LMPROC_PYTHON=$P" >> "$GITHUB_ENV"
-          "$MAMBA_EXE" list -n lock | grep -iE 'mkl|openmp|numpy|tbb|blas|python '
-      - name: Probe
-        shell: bash
-        run: |
-          "$LMPROC_PYTHON" -m pip install pefile
-          "$LMPROC_PYTHON" probe/probe.py "$LMPROC_PYTHON"
+          "$LMPROC_PYTHON" -m pip install ".[test]"
+          export IMPROC_MCP_REAL_SERVER="$("$LMPROC_PYTHON" -c "import os, sys; print(os.path.join(sys.prefix, 'Scripts', 'improc-mcp.exe'))")"
+          "$LMPROC_PYTHON" -m pytest -v -rA tests/test_real_improc.py -k "calculate or analyse" > out.txt 2>&1 && code=0 || code=$?
+          cat out.txt
+          echo "pytest ended with $code"
+          test $code -eq 1
+          grep -c 3228369023 out.txt
