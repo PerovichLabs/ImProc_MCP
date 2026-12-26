@@ -1,0 +1,33 @@
+{
+  "name": "improc",
+  "displayName": "ImProc",
+  "version": "0.1.0",
+  "description": "Convert microscope vendor files to verified OME-TIFF with ImProc on your own computer, and read the records of a run.",
+  "author": {
+    "name": "Reilly Perovich",
+    "url": "https://orcid.org/0009-0002-2767-9060"
+  },
+  "homepage": "https://github.com/PerovichLabs/ImProc_MCP",
+  "repository": "https://github.com/PerovichLabs/ImProc_MCP",
+  "license": "Apache-2.0",
+  "keywords": ["microscopy", "OME-TIFF", "Bio-Formats", "bioimaging", "image conversion", "reproducibility"],
+  "icon": "./assets/icon.svg",
+  "documentationUrl": "https://github.com/PerovichLabs/ImProc_MCP#readme",
+  "supportUrl": "https://github.com/PerovichLabs/ImProc_MCP/issues",
+  "privacyPolicyUrl": "https://github.com/PerovichLabs/ImProc_MCP/blob/HEAD/PRIVACY.md",
+  "network": { "hosts": ["pypi.org", "files.pythonhosted.org"] },
+  "userConfig": {
+    "improc_environment": {
+      "type": "string",
+      "title": "ImProc environment folder",
+      "description": "Folder of the conda environment that has ImProc, for example C:\\Users\\you\\miniforge3\\envs\\lmproc. On Windows it holds python.exe.",
+      "default": ""
+    },
+    "folders": {
+      "type": "string",
+      "title": "Folders ImProc may read and write",
+      "description": "Full paths of the folders with your microscope files and for the results. Separate them with ; on Windows and : elsewhere. Every other path is refused.",
+      "default": ""
+    }
+  }
+}
