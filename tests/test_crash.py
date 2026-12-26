@@ -158,7 +158,7 @@ def test_a_run_that_crashed(site, monkeypatch):
     site.configure()
     run = crashed_run(site, monkeypatch)
     text = run["exit_code_meaning"]
-    assert "wrote no manifest" in text and "finds nothing to check in the output folder (exit code 2)" in text
+    assert "It ended before it had written its manifests: no manifest lists what it made" in text and "(exit code 2 " in text
     assert "start the same steps again" in text and "force" not in text
     assert run["series"]["verified_ok"] == 1                    # its conversion had ended before
     again = site.api.convert(site.config, steps="catalog,convert,analyse", wait_seconds=WAIT)
@@ -182,26 +182,30 @@ def make_again(site):
     return check["exit_code_meaning"]
 
 
-@pytest.mark.parametrize("fault", ["java", "java memory"])
-def test_a_run_that_java_ended(site, monkeypatch, fault):
-    """On Windows Java ends the process with exit code 1 for an error in itself, which is also ImProc's code for a failed item."""
+@pytest.mark.parametrize("fault, begins", [("java", "CRASHED: Java"), ("java memory", "CRASHED: Java"),
+                                           ("taskkill", "the process ended with exit code 1, and ImProc gave no reason")])
+def test_exit_code_1_without_a_reason(site, monkeypatch, fault, begins):
+    """On Windows Java ends the process with exit code 1 for an error in itself, and the Task Manager gives that code too.
+    It is also ImProc's code for a failed item, but then ImProc says so."""
     site.source("a", ["s1"])
     site.configure()
     run = run_with(site, monkeypatch, fault)
-    assert run["exit_code"] == 1
-    assert run["exit_code_meaning"].startswith("CRASHED: Java") and "It wrote no manifest" in run["exit_code_meaning"]
+    assert run["exit_code"] == 1 and run["exit_code_meaning"].startswith(begins)
+    assert "It ended before it had written its manifests" in run["exit_code_meaning"]
     # a run with force that ended so has replaced files which no manifest lists
     site.api.convert(site.config, wait_seconds=WAIT)
     run = run_with(site, monkeypatch, fault, force=True)
     assert f"Job {run['job_id']}, a run with force on this folder, did not come to its end" in make_again(site)
 
 
-def test_a_worker_that_java_ended(site, monkeypatch):
-    """The words of Java can be those of a worker process of --jobs: here ImProc went on, and an error of its own ended it."""
+@pytest.mark.parametrize("fault", ["worker", "error"])
+def test_exit_code_1_with_a_reason(site, monkeypatch, fault):
+    """The words of Java can be those of a worker process of --jobs: here ImProc went on, and an error of its own ended it.
+    An error of Python before ImProc's own lines begin is a reason too."""
     site.source("a", ["s1"])
     site.configure()
-    run = run_with(site, monkeypatch, "worker")
-    assert run["exit_code"] == 1 and "CRASHED" not in run["exit_code_meaning"]
+    run = run_with(site, monkeypatch, fault)
+    assert run["exit_code"] == 1 and run["exit_code_meaning"].startswith("at least one item failed")
     assert "the run was stopped by an error" in run["exit_code_meaning"]
 
 
@@ -218,7 +222,9 @@ def test_the_manifests_after_a_crash(site, monkeypatch):
     with open(manifest, "w", encoding="utf8") as fh:           # a later run, or that of ImProc 1.4.0 for an earlier one
         json.dump({"files": {}, "written": "since"}, fh)
     now = site.api.job_status(run["job_id"])["exit_code_meaning"]
-    assert now.startswith("CRASHED: ") and ". It wrote no manifest. A series" in now
+    assert now.startswith("CRASHED: ") and ". It ended before it had written its manifests. A series" in now
+    os.remove(os.path.join(site.state, run["job_id"], "console.txt"))           # then nothing is known
+    assert "written its manifests" not in site.api.job_status(run["job_id"])["exit_code_meaning"]
 
 
 def test_a_manifest_that_is_not_in_the_output_folder(site, monkeypatch):
@@ -230,7 +236,7 @@ def test_a_manifest_that_is_not_in_the_output_folder(site, monkeypatch):
         json.dump({"files": {}}, fh)
     run = crashed_run(site, monkeypatch)
     assert run["work_dir"] == os.path.join(site.root, "work")
-    assert "finds nothing to check in the output folder" in run["exit_code_meaning"]
+    assert "no manifest lists what it made" in run["exit_code_meaning"]
 
 
 def test_a_crash_after_the_last_file(site, monkeypatch):
@@ -258,6 +264,11 @@ def test_a_run_with_force_that_crashed(site, monkeypatch):
     run = crashed_run(site, monkeypatch, force=True)
     assert "again, with force as this run. This was a run with force:" in run["exit_code_meaning"]
     assert f"Job {run['job_id']}, a run with force on this folder, did not come to its end" in make_again(site)
+    # a later run of 1.3.1 lists nothing of it; one of 1.4.0 does so at its start: from then on a file that differs is damaged
+    site.api.convert(site.config, wait_seconds=WAIT)
+    assert "did not come to its end" in make_again(site)
+    run_with(site, monkeypatch, "analyse")                  # the stand-in gives the line of 1.4.0 before it crashes
+    assert "did not come to its end" not in make_again(site)
 
 
 def test_a_check_that_crashed_is_no_result(site, monkeypatch):

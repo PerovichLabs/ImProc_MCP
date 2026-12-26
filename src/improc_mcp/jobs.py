@@ -286,10 +286,7 @@ class JobStore:
 
     def console_lines(self, job_id: str, text: str) -> list:
         """Every line of the whole console output of a job that holds a text."""
-        path = os.path.join(self.folder(job_id), "console.txt")
-        if not os.path.isfile(path):
-            return []
-        with open_to_read(path, encoding="utf8", errors="replace") as fh:
+        with open_to_read(os.path.join(self.folder(job_id), "console.txt"), encoding="utf8", errors="replace") as fh:
             return [line.rstrip() for line in fh if text in line]
 
     def console_tail(self, job_id: str, lines: int) -> list:

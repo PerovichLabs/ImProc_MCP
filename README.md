@@ -332,19 +332,19 @@ Passed through from ImProc, with the meaning as text in `exit_code_meaning`.
 A run that is stopped with Ctrl+C ends with exit code 130 and is failed. One that the operating system ended is failed too, with
 another number, and `exit_code_meaning` then begins with one of these words, followed by the number and what it means:
 
-- `CRASHED`: on Windows for example 3228369023, which Windows writes 0xC06D007F, or 1 when Java says in the console that it
-  ended the process; on Linux -11 or -6;
+- `CRASHED`: on Windows for example 3228369023, which Windows writes 0xC06D007F; on Linux -11 or -6;
 - `KILLED`: -9, on Linux for example when the memory ran out;
-- `STOPPED FROM OUTSIDE`: on Linux for example 143 (ImProc 1.3.1) or -15 (1.4.0) after `kill`; on Windows 3221225786
-  (0xC000013A) after its console was closed.
+- `STOPPED FROM OUTSIDE`: on Linux for example 143 (ImProc 1.3.1) or -15 (1.4.0) after `kill`; on Windows for example 3221225786
+  (0xC000013A: Ctrl+C, or its console was closed).
 
-On Windows a process that is stopped with the Task Manager or `taskkill` ends with 1, which is also the code of a run in which
-an item failed: the answer then has none of these words, and no line behind `ImProc says:`. `improc_cancel_job` gives the state
-`cancelled`, whatever the number is.
+On Windows the number can also be 1, as in a run in which an item failed. ImProc then gives a reason in the console, which the
+answer repeats behind `ImProc says:`. Without a reason, the answer says that Java ended the process (`CRASHED`), when the console
+holds Java's words for an error in it or for too little memory, or else that the process was most likely stopped from outside, for
+example with the Task Manager or `taskkill`. `improc_cancel_job` gives the state `cancelled`, whatever the number is.
 
-After such an end of a run the answer says what to do, and says so when the run wrote no manifest. That is usual after a crash:
-`improc_verify_output` then has nothing to check, or only the files of earlier runs. After such an end of a check it says that
-this is not a result.
+After such an end of a run the answer says what to do, and says so when the run ended before it had written its manifests. That is
+usual after a crash: no manifest lists what the run made, and `improc_verify_output` does not check it. After a check that the
+operating system ended, the answer says that this is not a result.
 
 `improc_qa` with ImProc 1.3.1 reads only the status in the records: exit code 0 does not say that every OME-TIFF and figure is
 there, or that an analysis is of the present image. ImProc 1.4.0 looks at that too.
@@ -431,7 +431,7 @@ is counted as a converted series. For `improc_verify_output` this means:
 - While a run is at work on the same folder, a file that it replaces counts as changed or missing until its new manifest
   is written. The answer says so when a run of this server was at work during the check. After a run that was stopped,
   ImProc 1.4.0 says so in a line `NOTE:`, which the answer holds under `console_notes`. ImProc 1.3.1 does not; the answer then
-  names the job when it was a run of this server with `force`.
+  names the job when it was the last run with `force` that this server started on the folder.
 - A file that only the manifest of an earlier run lists (these manifests are in folders `_superseded`) is checked against
   that one. `include_superseded` checks every earlier manifest in full: files that a later run replaced are then reported
   as changed or missing, with exit code 1.

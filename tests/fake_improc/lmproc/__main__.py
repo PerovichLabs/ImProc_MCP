@@ -26,10 +26,12 @@ says so) and "WARNED" (converted, with a warning of the second decoder in the re
 zeros or was not closed is refused when convert.on_suspect_source is "refuse"; and the configuration key fake_warnings holds
 the lines that the convert step gives as "WARNING convert: ...". The outcome "not checked" of a source file comes with a warning
 that its record does not hold when the file was converted before. The step render makes nothing and names the series that
-have no verified output, in the words of both versions. With FAKE_IMPROC_FAULT=analyse in the environment the process crashes in
-the step analyse, which makes nothing otherwise; with =java or "=java memory" Java ends it there, with =end it crashes after
-its last file; with =worker the same words of Java stand in the console, of a worker process, and an exception of ImProc ends
-the run."""
+have no verified output, in the words of both versions.
+
+With FAKE_IMPROC_FAULT in the environment the process ends in the step analyse, which makes nothing otherwise: "analyse", it
+crashes, after a line of ImProc 1.4.0 about an earlier run; "java" and "java memory", Java ends it; "taskkill", it ends with
+exit code 1 and without a word; "worker", the words of Java are those of a worker process, and an exception of ImProc ends
+the run; "error", an exception that ImProc does not name. With "end" it crashes after its last file."""
 import argparse
 import csv
 import datetime as dt
@@ -461,11 +463,12 @@ def main(argv):
         yaml.safe_dump(cfg, fh)
     steps = args.steps.split(",")
     log(work, f"run: steps {args.steps}, jobs {args.jobs}")
-    code = 0
+    code = said = 0
     if "catalog" in steps:
         code = 1 if catalog(cfg, work) else 0
     if "convert" in steps:
-        code = max(code, convert(cfg, work, args))
+        said = convert(cfg, work, args)                            # it says itself why it ends with 1
+        code = max(code, said)
     if "render" in steps:
         render(work, args)
     fault = os.environ.get("FAKE_IMPROC_FAULT")
@@ -475,12 +478,18 @@ def main(argv):
         end_by_a_fault()
     if "analyse" in steps and fault in ("java", "java memory"):
         end_by_java(memory=fault == "java memory")
+    if "analyse" in steps and fault == "taskkill":
+        os._exit(1)
     if "analyse" in steps and fault == "worker":
         log(work, "# A fatal error has been detected by the Java Runtime Environment:")
         log(work, "FATAL: run stopped by an exception; traceback follows")
         return 1
+    if "analyse" in steps and fault == "error":
+        raise AttributeError("stand-in error")
     if "report" in steps:
         report(work)
+    if code and not said:
+        log(work, "exit code 1: failed or not verified: catalog 1; see run.log and the step tables in <work_dir>/reports")
     log(work, f"end: exit code {code}")
     if fault == "end":
         print(f"provenance manifest: {work}/improc_manifest.json", flush=True)

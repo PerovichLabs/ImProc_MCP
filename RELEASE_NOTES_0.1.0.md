@@ -95,12 +95,16 @@ the server opens files did not change:
   environment in which `analyse` crashed.
 - `exit_code_meaning` begins with `CRASHED`, `KILLED` or `STOPPED FROM
   OUTSIDE` when the operating system ended the process, and gives the code as
-  Windows writes it, or the signal; also when Java ended it with exit code 1
-  and said so. Of a run it says what to do, and says so when the run wrote no
-  manifest; of a check, that this is not a result. Before, it said only that
-  ImProc does not document the code.
-- `improc_verify_output` names a run with `force` that crashed before it wrote
-  its manifests, as one that was stopped.
+  Windows writes it, or the signal. Of a run it says what to do, and says so
+  when the run ended before it had written its manifests; of a check, that this
+  is not a result. Before, it said only that ImProc does not document the code.
+- A run that ended with exit code 1 although ImProc gave no reason: the answer
+  says that Java ended it, when Java said so, or else that it was most likely
+  stopped from outside (the Task Manager of Windows gives this code). Before,
+  it said that an item had failed.
+- `improc_verify_output` names the last run with `force` on the folder also
+  when it crashed before it had written its manifests, and not only when it was
+  stopped; no longer when a later run of ImProc 1.4.0 has listed its files.
 - Tests with the real ImProc: a public file with fluorescence lifetimes is
   converted, rendered and analysed, and checked with `improc_verify_output`
   and `improc_qa`. On Windows the server is given a `PATH` without LLVM and
