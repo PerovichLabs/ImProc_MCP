@@ -416,7 +416,7 @@ is counted as a converted series. For `improc_verify_output` this means:
 - While a run is at work on the same folder, a file that it replaces counts as changed or missing until its new manifest
   is written. The answer says so when a run of this server was at work during the check. After a run that was stopped,
   ImProc 1.4.0 says so in a line `NOTE:`, which the answer holds under `console_notes`. ImProc 1.3.1 does not; the answer then
-  says so when it was a run of this server.
+  names the job when it was a run of this server with `force`.
 - A file that only the manifest of an earlier run lists (these manifests are in folders `_superseded`) is checked against
   that one. `include_superseded` checks every earlier manifest in full: files that a later run replaced are then reported
   as changed or missing, with exit code 1.
@@ -531,8 +531,9 @@ on a workstation; the page of the [release](https://github.com/PerovichLabs/ImPr
   again after the next start.
 
 Later changes: what the server says about ImProc 1.4.0, and what it says about how a job was started, about a job that never
-reported and about an OME-TIFF that is missing. How it starts jobs and opens files did not change. The answers were compared
-with what ImProc 1.3.1 and the code of 1.4.0 did in the same made-up cases, on Linux.
+reported, about an OME-TIFF that is missing and about what a run left out. How it opens files did not change, and how it starts
+jobs only for a start through Windows Management Instrumentation that Windows refuses. The answers were compared with what
+ImProc 1.3.1 and the code of 1.4.0 did in the same made-up cases, on Linux.
 
 With Claude Code 2.1.357 on Linux, conversions, a cut source file, a file that ends in zeros and a folder outside the
 roots were tried with two models; each time the model reported what the server had answered.
@@ -548,7 +549,7 @@ Not tested, unless the page of the release says otherwise:
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
 - macOS;
 - real `.ims` and `.oif` files through the server;
-- the steps `render` and `analyse` and `improc_qa` after them, beyond one small file on Linux;
+- the steps `render` and `analyse` and `improc_qa` after them, beyond one small file and made-up ones on Linux;
 - a conversion from a configuration that holds paths in the `\\?\` form.
 
 ## Citation

@@ -123,7 +123,7 @@ of the release says what was run since:
   that failed, and knows exit code 130 (stopped from outside).
 - `improc_verify_output` gives the lines `NOTE:` of ImProc 1.4.0 about a run
   that was stopped (`console_notes`). For ImProc 1.3.1, which has no such line,
-  it says so when the run was one of this server.
+  it names the job when the run was one of this server with `force`.
 - The meaning of the exit codes of `improc_qa` says what ImProc 1.3.1 does not
   look at.
 
@@ -415,8 +415,9 @@ Tests
   VS Code, Cursor and the configuration file of Claude Desktop were not tried,
   and their configuration examples follow their documentation.
 - ImProc 1.4.0 as released: see "ImProc version and how it is installed".
-- Windows systems where WMI process creation is forbidden by policy (only
-  simulated, point 5). If neither the breakaway nor the WMI start works, the job is started as a
+- Windows systems where WMI process creation is forbidden by policy. It was
+  simulated (point 5), and a call that WMI refuses is made by a test on
+  Windows. If neither the breakaway nor the WMI start works, the job is started as a
   child, `job.json` says so, and the job ends when the client is closed.
 - Windows with `LongPathsEnabled` = 0: paths over 260 characters may fail
   without a clear reason. The `\\?\` prefix is removed by the server, so it
@@ -429,8 +430,8 @@ Tests
   hosted runners read one Leica LIF file only.
 - `jobs` above 1.
 - `improc_convert` with the render and analyse steps, and `improc_qa` after
-  them: no test uses them with the real ImProc. They were run once by hand on
-  Linux with one small file (exit code 0 for both). The report step is
+  them: no test uses them with the real ImProc. They were run by hand on
+  Linux with one small file and with made-up `.czi` files. The report step is
   tested against the stand-in only.
 - Real `.ims` and `.oif` files.
 - macOS.

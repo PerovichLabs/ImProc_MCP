@@ -60,15 +60,16 @@ MEANINGS = {
                   "record_series): this series has not been converted. The next run that selects it converts it; an "
                   "output of the other one is then moved to _superseded",
 }
-NOT_MOVED_TEXT = (". An earlier output could not be moved (output_not_moved): it is still under its name (ome_tiff) and must "
+NOT_MOVED_TEXT = ("An earlier output could not be moved (output_not_moved): it is still under its name (ome_tiff) and must "
                   "not be used")
 KEPT_TEXT = ("files that this job refused and that have series with status ok all the same: ImProc left the output and the record "
              "of an earlier run, which can be of another state of the file (see the ERROR lines of run.log)")
 LOOK_AT_TEXT = ("status ok, but not a plain success, which the exit code does not say: ImProc marked the source file of "
                 "these series ({marks}). The last planes can be missing or wrong although every check of the conversion passed. "
                 "Compare these files with the ones the microscope saved before the OME-TIFFs are used. This is said of the "
-                "series counted in series_ok_total. A file under source_files of which none is counted was only marked at the "
-                "last look: its series were refused or failed, or their OME-TIFFs are of an earlier state of the file")
+                "series counted in series_ok_total. A file under source_files of which no series is counted there was marked "
+                "when source_checks.csv was written; its series have no verified OME-TIFF, or one that was made from the file "
+                "in another state")
 WARNED_TEXT = ("status ok, but not a plain success, which the exit code does not say: ImProc wrote a warning into the record of "
                "these series (record_warning), for example that a part of the image is not in the source file, or that the "
                "second decoder could not read it. Pass the warning on before the OME-TIFFs are used")
@@ -474,8 +475,8 @@ def series_status(work_dir: str, roots) -> list:
                              source_check_from="source_checks.csv: the last check of the file, the record holds none")
         if entry["status"] in MEANINGS:
             entry["meaning"] = MEANINGS[entry["status"]]
-            if entry.get("output_not_moved") and entry["status"] in (SOURCE_REFUSED, SUSPECT_REFUSED):
-                entry["meaning"] += NOT_MOVED_TEXT
+        if entry.get("output_not_moved") and not entry["verified"] and entry["status"] != NOT_CONVERTED:   # which says it
+            entry["meaning"] = (entry["meaning"] + ". " if "meaning" in entry else "") + NOT_MOVED_TEXT
         if entry["verified"] and entry.get("source_check") in LOOK_AT:
             entry["look_at"] = True                      # verified against the source as it was read; see LOOK_AT
         if not entry["verified"]:
@@ -660,18 +661,17 @@ def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = 
             out["incomplete"]["series_with_a_verified_output"] = kept
     marked = [e for e in entries if e.get("look_at")]
     # a file that a later run found complete was copied again since: the refusals that are left are of its earlier state
-    newest = {}
+    held_back, newest = [e for e in entries if e["status"] == SUSPECT_REFUSED], {}
     for e in entries:
         if e.get("source_check") and "source_check_from" not in e and e["status"] not in (NOT_CONVERTED, OTHER_SOURCE):
             newest[e["source"]] = max(newest.get(e["source"], (0.0, "")), (looked_at(e), e["source_check"]))
-    suspect = [e for e in entries if e["status"] == SUSPECT_REFUSED
-               and newest.get(e["source"], (0.0, LOOK_AT[0]))[1] in LOOK_AT]
+    suspect = [e for e in held_back if newest.get(e["source"], (0.0, LOOK_AT[0]))[1] in LOOK_AT]
     if suspect:
         names = sorted({e["source"] for e in suspect})
         out["refused_suspect"] = {"meaning": MEANINGS[SUSPECT_REFUSED], "series_refused": len(suspect),
                                   "source_files_total": len(names), "source_files": names[:shown]}
     # files to compare because of their images: not those of which every series was refused
-    none_made = {e["source"] for e in suspect} - {e["source"] for e in marked}
+    none_made = {e["source"] for e in held_back} - {e["source"] for e in marked}
     seen = [r for r in files if r.get("outcome") != INCOMPLETE and r["path"] not in none_made]
     counts = {}
     try:        # the counts of the report step are of the time it ran: used only where summary.json is read

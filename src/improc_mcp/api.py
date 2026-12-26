@@ -117,9 +117,12 @@ NO_LOG_LINES = ("no line of run.log is known to be of this job: the file cannot 
 MEANWHILE = (". Job {job} was at work on this folder during the check: a file that it replaced counts as CHANGED or MISSING "
              "until it has ended and has written its manifests, and its new files are in no manifest yet. That is no "
              "damage: check again when the job has ended")
-STOPPED_THERE = (". A run in this folder was stopped before its end, or goes on ({see}): files that it made again "
+STOPPED_THERE = (". A run in this folder was stopped before its end, or goes on (see console_notes): files that it made again "
                  "count as CHANGED or MISSING, and that is no damage. Run the same steps to their end, with force if that run "
                  "had it, then check again")
+STOPPED_JOB = (". Job {job}, a run with force on this folder, was stopped before its end: with ImProc 1.3.1 a file that it had "
+               "made again counts as CHANGED here, or as MISSING. That is no damage, but this check cannot tell it from damage. "
+               "Run the same steps with force to their end, then check again")
 # A line of ImProc's console that warns: "WARNING ...", behind the time and the number of the file, or behind another sentence
 WARNS = re.compile(r"(\[[^]]*\] )*(improc: )?WARNING\b|.*\. WARNING: ")
 STEP_WARNS = re.compile(r"(\[[^]]*\] )*WARNING( [a-z]+)?: ")                  # of a whole step, not of one file or series
@@ -356,9 +359,9 @@ class Api:
             if code in (0, 1) and not busy:
                 stopped = self._stopped_run(job) if code == 1 else None          # ImProc 1.3.1 does not say so
                 if any(line.startswith("NOTE: a run in") for line in notes):
-                    out["exit_code_meaning"] += STOPPED_THERE.format(see="see console_notes")
+                    out["exit_code_meaning"] += STOPPED_THERE
                 elif stopped:
-                    out["exit_code_meaning"] += STOPPED_THERE.format(see=f"job {stopped}")
+                    out["exit_code_meaning"] += STOPPED_JOB.format(job=stopped)
         out["console_tail"] = (console or [])[-tail_lines:] if tail_lines else []
         if job.get("run_log"):
             begin, end = self._place_in_log(job)
@@ -464,18 +467,13 @@ class Api:
         return False
 
     def _stopped_run(self, check: dict) -> str | None:
-        """The run before a check that was stopped and may have replaced files of the checked folder which the manifests
-        still list as they were. A later run without force keeps those files and does not list them again; one with force
-        that came to its end does."""
-        for j in self.jobs.list():
-            if (j["job_id"] > check["job_id"] or j["kind"] != "convert" or ran_nothing(j) or not (
-                    overlap(check.get("target"), j.get("output_root")) or overlap(check.get("target"), j.get("work_dir")))):
-                continue
-            if j["state"] in (CANCELLED, LOST) or j.get("exit_code") == 130:
-                return j["job_id"]
-            if "--force" in j["command"]:
-                return None
-        return None
+        """The last run with force before a check, if it was stopped. It may have replaced files of the checked folder which
+        the manifests still list as they were: a later run without force keeps those files and does not list them again."""
+        target = check.get("target")
+        last = next((j for j in self.jobs.list() if j["job_id"] < check["job_id"] and j["kind"] == "convert"
+                     and "--force" in j["command"] and not ran_nothing(j)
+                     and (overlap(target, j.get("output_root")) or overlap(target, j.get("work_dir")))), None)
+        return last["job_id"] if last and (last["state"] in (CANCELLED, LOST) or last.get("exit_code") == 130) else None
 
     def _describe_run(self, job: dict, out: dict, forced: bool) -> None:
         """Add to `out` what ImProc's records and tables say about a catalogue or conversion."""
@@ -963,7 +961,7 @@ class Api:
             job.update(command_still_runs=True, error=(
                 f"The command still runs ({lock_text(job['lock_file'])}), but the process that watches it does not "
                 "answer, so it could not be stopped from here. Stop it on the computer itself"))
-            job["start"] = {k: v for k, v in job["start"].items() if k != "meaning"}      # it says that a cancel stops it
+            job["start"] = {k: v for k, v in (job.get("start") or {}).items() if k != "meaning"}   # "a cancel stops it"
         return self._describe(job, 15)
 
     # ------------------------------------------------------------------ records

@@ -272,9 +272,13 @@ def test_a_suspect_file_that_the_configuration_refuses(site):
     # copied again: the last look counts, although the second series has no new record yet
     site.source("a", ["s1", "s2"])
     time.sleep(1.1)                                                                      # the records have whole seconds
+    table = os.path.join(site.work, "source_checks.csv")
+    shutil.copy(table, table + ".old")
     whole = site.api.convert(site.config, match_base="a_s1", wait_seconds=WAIT)
     assert whole["series"]["by_status"] == {"REFUSED_SUSPECT_SOURCE": 1, "ok": 2}
     assert whole["plain_success"] is True and "source_check" not in whole
+    shutil.move(table + ".old", table)                      # a run that was stopped leaves the table of the run before it
+    assert "source_check" not in site.api.read_records(site.config, "series_status")
 
 
 def test_a_suspect_file_with_outputs_of_an_earlier_state(site):
@@ -290,7 +294,7 @@ def test_a_suspect_file_with_outputs_of_an_earlier_state(site):
     assert [os.path.basename(p) for p in kept["source_files"]] == ["a.fake"] and "an earlier run" in kept["meaning"]
     look = run["source_check"]["to_look_at"]
     assert look["series_ok_total"] == 0 and look["source_files_total"] == 1
-    assert "their OME-TIFFs are of an earlier state of the file" in look["meaning"]
+    assert "or one that was made from the file in another state" in look["meaning"]
 
     # beside a file of which a refusal is recorded: each is named where it belongs
     site.source("b", ["s1"], check="not closed")
@@ -310,7 +314,7 @@ def test_an_output_that_could_not_be_moved(site):
     assert "must not be used" not in site.api.read_records(site.config, "series_status")["series"][0]["meaning"]
     with open(record_file(site, "a"), encoding="utf8") as fh:
         record = json.load(fh)
-    for status in ("REFUSED_INCOMPLETE_SOURCE", "FAILED_NOT_CONVERTED"):
+    for status in ("REFUSED_INCOMPLETE_SOURCE", "FAILED_NOT_CONVERTED", "FAILED_JAVA_HEAP"):
         record.update(status=status, output=out_file(site, "a"), output_not_moved="PermissionError(13, 'Permission denied')")
         with open(record_file(site, "a"), "w", encoding="utf8") as fh:
             json.dump(record, fh)
@@ -393,10 +397,11 @@ def test_a_folder_in_which_a_run_with_force_was_stopped(site):
             site.api.convert(site.config, wait_seconds=WAIT, **more)
         run = site.api.verify_output(site.out, wait_seconds=WAIT)
         assert run["exit_code"] == 1 and "console_notes" not in run
-        assert f"was stopped before its end, or goes on (job {forced['job_id']})" in run["exit_code_meaning"]
+        assert f"Job {forced['job_id']}, a run with force on this folder, was stopped" in run["exit_code_meaning"]
     assert site.api.convert(site.config, force=True, wait_seconds=WAIT)["exit_code"] == 0
     with open(out_file(site, "a"), "ab") as fh:
         fh.write(b"damaged")
+    site.api.cancel_job(site.api.convert(site.config, wait_seconds=0)["job_id"])      # without force: replaces no such file
     run = site.api.verify_output(site.out, wait_seconds=WAIT)
     assert run["exit_code"] == 1 and "no damage" not in run["exit_code_meaning"]
 
