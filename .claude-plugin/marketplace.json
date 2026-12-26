@@ -1,0 +1,8 @@
+{
+  "name": "perovichlabs",
+  "owner": { "name": "Reilly Perovich", "url": "https://orcid.org/0009-0002-2767-9060" },
+  "description": "ImProc for Claude: microscope vendor files to verified OME-TIFF, on your own computer.",
+  "plugins": [
+    { "name": "improc", "source": "./plugins/improc", "category": "science" }
+  ]
+}
