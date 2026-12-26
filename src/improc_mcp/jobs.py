@@ -136,10 +136,11 @@ def _start_wmi(runner: list, folder: str) -> None:
     run = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", _WMI_SCRIPT], env=env,
                          capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
                          creationflags=subprocess.CREATE_NO_WINDOW)
-    line = next((ln for ln in run.stdout.splitlines() if ln.startswith("IMPROC_MCP_STARTED ")), None)
-    if line is None or line.split()[1] != "0":
-        raise OSError(f"Win32_Process.Create did not start the process: "
-                      f"{line or (run.stderr or run.stdout).strip()[-500:]}")
+    line = next((ln for ln in run.stdout.splitlines() if ln.startswith("IMPROC_MCP_STARTED ")), "")
+    given = line.split()[1:2]               # the return value; none when WMI refused the call, for PowerShell then goes on
+    if given != ["0"]:
+        raise OSError("Win32_Process.Create did not start the process: "
+                      + (f"return value {given[0]}" if given else (run.stderr or run.stdout).strip()[-500:]))
 
 
 def _start_child(runner: list, folder: str) -> None:

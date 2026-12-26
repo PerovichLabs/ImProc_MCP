@@ -49,8 +49,8 @@ The tested commit of the server's code is
 (point 4), with ImProc 1.3.0. A later change to the code is listed here, so
 that it can be tested before a release.
 
-Changes to the server's code after that commit, all for ImProc 1.3.1. They were
-tested at commit
+Changes to the server's code after that commit, for ImProc 1.3.1 and, under
+"After 2e3d7437", for ImProc 1.4.0 too. They were tested at commit
 `38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800` on two
 Windows workstations with the Python code of ImProc 1.3.1 (every step
 passed), except those under "After 38e30f01", "After 075df14d" and "After
@@ -73,8 +73,9 @@ passed), except those under "After 38e30f01", "After 075df14d" and "After
   (`python -m lmproc.tools.check_sources <paths> [--counts]`, reads only).
 - `server.py`: the tool descriptions and the instructions say the above.
 
-After 2e3d7437, the state that point 6 tested. How the server starts jobs and
-opens files did not change; what it says did. Tested against the tests'
+After 2e3d7437, the state that point 6 tested. How the server opens files did
+not change, and how it starts jobs only for a start that Windows refuses; what
+it says did. Tested against the tests'
 stand-in for ImProc and by comparing the answers with what the real ImProc
 1.3.1 and the code of 1.4.0 did in the same made-up cases, on Linux; the page
 of the release says what was run since:
@@ -84,21 +85,30 @@ of the release says what was run since:
 - `start` in the answer about a job says first whether the job
   `goes_on_without_the_client`. A way of starting that was tried and not used
   is under `tried_before_and_not_used` (before: `problems`). In the test with
-  Claude Desktop (point 6) the old words were read as if the job could be
-  stopped, although it could not.
+  Claude Desktop (point 6) the old words were read as if closing the client
+  would stop the job, although it goes on then. Of a job that has ended it no
+  longer says that it goes on.
+- When Windows refuses the call through Windows Management Instrumentation,
+  the job is started as an ordinary child process, as the README says. Before,
+  only a return value other than 0 led there; a call that was refused outright
+  could end in an error, without a job.
 - A job that never reported is lost after 300 s, and the answer says so. It
   said "more than 30 s" before.
 - A series whose record says `ok` and whose OME-TIFF is not there gets the
   status `OUTPUT_MISSING` and is not counted as verified. Before, it was.
 - Warnings of ImProc that its exit code does not count (lines `WARNING` of a
-  run) are in the answer under `warnings`, and `plain_success` is false. Before,
-  a run that named images as wrong could read as a plain success. ImProc 1.4.0
+  run) are in the answer under `warnings`, and `plain_success` is false (not for
+  the warning about Java memory when no series failed). Before, a run that named images as wrong could read as a plain success. ImProc 1.4.0
   gives such lines for images that an earlier version made.
+- A run of `render` or `analyse` without `convert` is no plain success when
+  series were left out because they have no verified OME-TIFF. Before, the
+  answer did not say so.
 - A warning in the record of a series with status `ok` is under
   `source_check.converted_with_a_warning`, and `plain_success` is false.
 - `REFUSED_SUSPECT_SOURCE` (ImProc 1.4.0 with `convert.on_suspect_source:
   refuse`) is explained as a refused file and not as a crash, under
-  `source_check.refused_suspect`.
+  `source_check.refused_suspect`; also when ImProc keeps the outputs of an
+  earlier run, which only its console lines tell.
 - `series_with_too_long_paths`: series that ImProc 1.4.0 holds back because of
   the length of an output path. `plain_success` is false.
 - The meanings of `FAILED_NOT_CONVERTED` and `NO_RECORD` are right for both
@@ -112,7 +122,10 @@ of the release says what was run since:
 - `exit_code_meaning` repeats the last line of ImProc, which names the steps
   that failed, and knows exit code 130 (stopped from outside).
 - `improc_verify_output` gives the lines `NOTE:` of ImProc 1.4.0 about a run
-  that was stopped (`console_notes`).
+  that was stopped (`console_notes`). For ImProc 1.3.1, which has no such line,
+  it says so when the run was one of this server.
+- The meaning of the exit codes of `improc_qa` says what ImProc 1.3.1 does not
+  look at.
 
 After 075df14d, the state that point 5 tested (tested against the tests'
 stand-in for ImProc, on hosted runners with Linux and Windows, and at commit

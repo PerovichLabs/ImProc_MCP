@@ -5,7 +5,8 @@
 cff-version: 1.2.0
 message: >-
   If you used this server for published work, please cite ImProc, the software that converted and checked the
-  images (see preferred-citation), and name this server and its version as the way ImProc was run.
+  images (see preferred-citation), with the version that you used (1.3.1 or 1.4.0; it is in run.log and in each
+  conversion record), and name this server and its version as the way ImProc was run.
 title: "ImProc MCP server: ImProc as a Model Context Protocol server"
 type: software
 authors:
@@ -34,7 +35,6 @@ preferred-citation:
     - family-names: Perovich
       given-names: Reilly J.
       orcid: "https://orcid.org/0009-0002-2767-9060"
-  version: "1.3.1"
   year: 2026
   doi: 10.5281/zenodo.24947971
   repository-code: "https://github.com/reillyperovich/ImProc"

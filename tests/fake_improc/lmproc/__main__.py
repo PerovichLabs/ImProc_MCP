@@ -24,7 +24,9 @@ As in ImProc 1.4.0 (tests/test_improc_140.py), behave can also be "LONG" (a path
 catalogue, and a run that selects it fails), "ERROR_RECORD" (the conversion ends with an error, and there is a record that
 says so) and "WARNED" (converted, with a warning of the second decoder in the record and in the log); a file that ends in
 zeros or was not closed is refused when convert.on_suspect_source is "refuse"; and the configuration key fake_warnings holds
-the lines that the convert step gives as "WARNING convert: ..."."""
+the lines that the convert step gives as "WARNING convert: ...". The outcome "not checked" of a source file comes with a warning
+that its record does not hold when the file was converted before. The step render makes nothing and names the series that
+have no verified output, in the words of both versions."""
 import argparse
 import csv
 import datetime as dt
@@ -42,7 +44,9 @@ COLUMNS = ["action", "path", "rel", "series", "name", "out_base", "out_folder", 
 CHECK_COLUMNS = ["path", "series", "outcome", "reason", "missing_bytes", "zero_bytes_at_end", "warning"]
 REASONS = {"incomplete": "the file ends 4096 bytes before the end of its last block",
            "ends in zeros": "the last 4096 bytes of the file are zero",
-           "not closed": "the file was not closed by the program that wrote it"}
+           "not closed": "the file was not closed by the program that wrote it",
+           "not checked": "1 of the 3 stack folders of the .vsi hold no .ets file (stack1): images can be missing"}
+SUSPECT = ("ends in zeros", "not closed")
 
 
 def source_check(path):
@@ -54,7 +58,7 @@ def source_check(path):
     reason = REASONS.get(outcome, "")
     return {"outcome": outcome, "reason": reason, "missing_bytes": 4096 if outcome == "incomplete" else 0,
             "zero_bytes_at_end": 4096 if outcome == "ends in zeros" else 0,
-            "warning": reason if outcome in ("ends in zeros", "not closed") else ""}
+            "warning": reason if outcome != "incomplete" else ""}
 
 
 def now():
@@ -220,13 +224,35 @@ def not_accepted(row):
                                   "replaces it has not passed."})
 
 
-def convert(cfg, work, args):
+def selected(work, args):
+    """The series that --match and --match-base select, also those that are held for their long paths."""
     with open(os.path.join(work, "catalog_series.csv"), encoding="utf8", newline="") as fh:
         rows = [r for r in csv.DictReader(fh) if r["action"] in ("convert", "hold:PATH_TOO_LONG")]
     if args.match:
         rows = [r for r in rows if args.match in r["path"]]
     if args.match_base:
         rows = [r for r in rows if args.match_base in r["out_base"]]
+    return rows
+
+
+def render(work, args):
+    skipped = 0
+    for row in [r for r in selected(work, args) if r["action"] == "convert"][:args.limit]:
+        status = None
+        if os.path.isfile(record_of(row)):
+            with open(record_of(row), encoding="utf8") as fh:
+                status = json.load(fh)["status"]
+        if status is None and os.environ.get("FAKE_IMPROC_VERSION") == "1.4.0":
+            log(work, f"render: no PNG of {row['out_base']} (not converted: it has no conversion record)")
+        elif status is None:
+            log(work, f"render: no projection for {row['out_base']} (not converted)")
+        skipped += status not in (None, "ok")
+    if skipped:
+        log(work, f"render: {skipped} series NOT rendered because their conversion is not verified (png_skipped.csv)")
+
+
+def convert(cfg, work, args):
+    rows = selected(work, args)
     held = [r for r in rows if r["action"] != "convert"]
     rows = [r for r in rows if r["action"] == "convert"]
     if held:
@@ -252,7 +278,7 @@ def convert(cfg, work, args):
         elif check["warning"]:
             log(work, f"WARNING {path}: {check['warning']}. Compare the file with the one that the microscope "
                       "saved")
-            if suspect:
+            if suspect and check["outcome"] in SUSPECT:
                 log(work, f"ERROR {path}: the source file may be incomplete: {check['warning']}. {n} series not converted")
     look, begun = {}, set()
     for row in rows:
@@ -267,7 +293,7 @@ def convert(cfg, work, args):
         if os.path.isfile(record):
             with open(record, encoding="utf8") as fh:
                 done = json.load(fh)["status"] == "ok"
-        refused = check["outcome"] == "incomplete" and refuse or bool(check["warning"]) and suspect
+        refused = check["outcome"] == "incomplete" and refuse or check["outcome"] in SUSPECT and suspect
         if refused and done:            # counted as failed; the output of another state of the file and its record stay
             failed += 1
             continue
@@ -332,7 +358,7 @@ def convert(cfg, work, args):
         rec = {"status": behave or "ok", "verification": {"second_decoder": warned}, "converted_utc": converted_utc, "source": row["path"],
                "source_series": int(row["series"]), "output": out, "source_check": check,
                "plane_zct": [[0, 0, 0], [1, 0, 0]], "plane_sha256": [hashlib.sha256(data).hexdigest()] * 2}
-        if not behave and check["outcome"] != "complete":
+        if not behave and check["outcome"] not in ("complete", "not checked"):
             look[check["outcome"]] = look.get(check["outcome"], 0) + 1
         if behave:
             rec.update(reason=f"stand-in failure {behave}", step="verify")
@@ -435,6 +461,8 @@ def main(argv):
         code = 1 if catalog(cfg, work) else 0
     if "convert" in steps:
         code = max(code, convert(cfg, work, args))
+    if "render" in steps:
+        render(work, args)
     if "report" in steps:
         report(work)
     log(work, f"end: exit code {code}")

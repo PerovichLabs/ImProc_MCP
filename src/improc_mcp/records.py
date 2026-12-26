@@ -30,9 +30,11 @@ INCOMPLETE = "incomplete"
 LOOK_AT = ("ends in zeros", "not closed", INCOMPLETE)   # status ok, and planes can still be missing
 FAILED_DIR, SUPERSEDED_DIR, FAILED_SUFFIX = "_failed", "_superseded", ".FAILED.ome.tif"
 MEANINGS = {
-    NO_RECORD: "not converted: no run has selected this series yet, a run was stopped before it, or its conversion ended "
-               "with an error that is in run.log only (improc_read_records what=run_log, name = the out_base or ERROR). "
-               "ImProc 1.3.1 writes no record for such an error; ImProc 1.4.0 does, unless the record cannot be written",
+    NO_RECORD: "no conversion record is there: no run has selected this series yet, a run was stopped before it, its output "
+               "folder (with tif and meta) was moved, renamed or deleted since or is on a drive that is not connected, or "
+               "its conversion ended with an error that is in run.log only (improc_read_records what=run_log, name = the "
+               "out_base or ERROR). ImProc 1.3.1 writes no record for such an error; ImProc 1.4.0 does, unless the record "
+               "cannot be written",
     OUTPUT_MISSING: "the record says ok, but the OME-TIFF is not there: it was moved, renamed or deleted since. The series "
                     "has no OME-TIFF now. Put the file back; or convert again, for the next run with the step convert that "
                     "selects this series makes it again if the source file is there",
@@ -46,9 +48,9 @@ MEANINGS = {
                      "whole, convert it once with convert.on_suspect_source: convert",
     NOT_CONVERTED: "the series has no verified OME-TIFF now: its conversion ended with an error (see error), or ImProc no "
                    "longer accepts its earlier output and the conversion that replaces it has not passed (see reason). An "
-                   "earlier file that was set aside is where output_moved_to says; one of which reason says that it could "
-                   "not be moved is still under its name and must not be used. The next run that selects the series tries "
-                   "again",
+                   "earlier file that was set aside is where output_moved_to says; one that could not be moved "
+                   "(output_not_moved is there, or reason says it) is still under its name and must not be used. The next "
+                   "run that selects the series tries again",
     UNREADABLE: "the conversion record of this series, if there is one, could not be read (see record_error): the series is "
                 "not counted as verified, and nothing is known about it from here. Ask again when record_error says that "
                 "the file was refused (permission denied, or in use): another program, for example a virus scanner, can have "
@@ -58,9 +60,15 @@ MEANINGS = {
                   "record_series): this series has not been converted. The next run that selects it converts it; an "
                   "output of the other one is then moved to _superseded",
 }
+NOT_MOVED_TEXT = (". An earlier output could not be moved (output_not_moved): it is still under its name (ome_tiff) and must "
+                  "not be used")
+KEPT_TEXT = ("files that this job refused and that have series with status ok all the same: ImProc left the output and the record "
+             "of an earlier run, which can be of another state of the file (see the ERROR lines of run.log)")
 LOOK_AT_TEXT = ("status ok, but not a plain success, which the exit code does not say: ImProc marked the source file of "
                 "these series ({marks}). The last planes can be missing or wrong although every check of the conversion passed. "
-                "Compare these files with the ones the microscope saved before the OME-TIFFs are used")
+                "Compare these files with the ones the microscope saved before the OME-TIFFs are used. This is said of the "
+                "series counted in series_ok_total. A file under source_files of which none is counted was only marked at the "
+                "last look: its series were refused or failed, or their OME-TIFFs are of an earlier state of the file")
 WARNED_TEXT = ("status ok, but not a plain success, which the exit code does not say: ImProc wrote a warning into the record of "
                "these series (record_warning), for example that a part of the image is not in the source file, or that the "
                "second decoder could not read it. Pass the warning on before the OME-TIFFs are used")
@@ -242,7 +250,8 @@ def shorten(out: dict, shown: int = 5) -> dict:
         if length(out) <= MAX_ANSWER_CHARS:
             break
         if len(box.get(key) or ()) > shown:
-            out["note_shortened"] = CHECK_CUT if "series" not in out and "work_dir" not in out else RUN_CUT
+            check = "console_tail" in out and "series" not in out and "work_dir" not in out        # not a run, not records
+            out["note_shortened"] = CHECK_CUT if check else RUN_CUT
             if key.endswith("_tail"):                       # the last lines, as many as fit
                 while len(box[key]) > shown and length(out) > MAX_ANSWER_CHARS:
                     box[key] = box[key][max(1, len(box[key]) // 20):]
@@ -465,6 +474,8 @@ def series_status(work_dir: str, roots) -> list:
                              source_check_from="source_checks.csv: the last check of the file, the record holds none")
         if entry["status"] in MEANINGS:
             entry["meaning"] = MEANINGS[entry["status"]]
+            if entry.get("output_not_moved") and entry["status"] in (SOURCE_REFUSED, SUSPECT_REFUSED):
+                entry["meaning"] += NOT_MOVED_TEXT
         if entry["verified"] and entry.get("source_check") in LOOK_AT:
             entry["look_at"] = True                      # verified against the source as it was read; see LOOK_AT
         if not entry["verified"]:
@@ -648,7 +659,13 @@ def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = 
         if kept:
             out["incomplete"]["series_with_a_verified_output"] = kept
     marked = [e for e in entries if e.get("look_at")]
-    suspect = [e for e in entries if e["status"] == SUSPECT_REFUSED]
+    # a file that a later run found complete was copied again since: the refusals that are left are of its earlier state
+    newest = {}
+    for e in entries:
+        if e.get("source_check") and "source_check_from" not in e and e["status"] not in (NOT_CONVERTED, OTHER_SOURCE):
+            newest[e["source"]] = max(newest.get(e["source"], (0.0, "")), (looked_at(e), e["source_check"]))
+    suspect = [e for e in entries if e["status"] == SUSPECT_REFUSED
+               and newest.get(e["source"], (0.0, LOOK_AT[0]))[1] in LOOK_AT]
     if suspect:
         names = sorted({e["source"] for e in suspect})
         out["refused_suspect"] = {"meaning": MEANINGS[SUSPECT_REFUSED], "series_refused": len(suspect),

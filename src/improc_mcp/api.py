@@ -67,13 +67,15 @@ VERIFY_SERIES_CODES = {
 }
 QA_CODES = {
     0: "every series in scope was converted and analysed. A series that the catalogue holds back or leaves out is not in "
-       "scope (improc_read_records what=overview names them)",
-    1: "not shown to be complete: at least one series in scope was not converted or not analysed, or its analysis is not of "
-       "the present image or not complete (reports/qa_series_status.csv, columns conversion and analysis, says which: "
-       "improc_read_records what=report_table; for an analysis run the step analyse again); or the scope is empty; or a "
-       "table of the run is not there; or only the manifest of this check could not be written (console: 'manifest for ... "
-       "not written'). If a table is not there, the console says NOT VERIFIED and that nothing was checked: the check needs "
-       "the steps render and analyse, which are not among the default steps of improc_convert",
+       "scope (improc_read_records what=overview names them). ImProc 1.3.1 reads only the status in the records: it does not "
+       "see that an OME-TIFF or a figure is gone, or that the analysis is of an earlier image (ImProc 1.4.0 ends with code 1 "
+       "then)",
+    1: "not shown to be complete: at least one series in scope was not converted or not analysed, or its analysis is not "
+       "complete or (ImProc 1.4.0) not of the present image (reports/qa_series_status.csv, columns conversion and analysis, "
+       "says which: improc_read_records what=report_table; for an analysis run the step analyse again); or the scope is empty; "
+       "or a table of the run is not there; or, with ImProc 1.4.0, only the manifest of this check could not be written "
+       "(console: 'manifest for ... not written'). If a table is not there, the console says NOT VERIFIED and that nothing "
+       "was checked: the check needs the steps render and analyse, which are not among the default steps of improc_convert",
     2: "wrong command line, or work_dir inside the code folder; nothing was checked",
 }
 CHECK_SOURCES_CODES = {
@@ -115,17 +117,29 @@ NO_LOG_LINES = ("no line of run.log is known to be of this job: the file cannot 
 MEANWHILE = (". Job {job} was at work on this folder during the check: a file that it replaced counts as CHANGED or MISSING "
              "until it has ended and has written its manifests, and its new files are in no manifest yet. That is no "
              "damage: check again when the job has ended")
-STOPPED_THERE = (". A run in this folder was stopped before its end, or goes on (see console_notes): files that it made again "
+STOPPED_THERE = (". A run in this folder was stopped before its end, or goes on ({see}): files that it made again "
                  "count as CHANGED or MISSING, and that is no damage. Run the same steps to their end, with force if that run "
                  "had it, then check again")
 # A line of ImProc's console that warns: "WARNING ...", behind the time and the number of the file, or behind another sentence
 WARNS = re.compile(r"(\[[^]]*\] )*(improc: )?WARNING\b|.*\. WARNING: ")
 STEP_WARNS = re.compile(r"(\[[^]]*\] )*WARNING( [a-z]+)?: ")                  # of a whole step, not of one file or series
 HEAP_MAY_FAIL = "Series of this file may fail with java.lang.OutOfMemoryError"      # none did, if the exit code is 0
+# lines about a source file; not said again in exit_code_meaning when source_check names the file
 IN_THE_RECORDS = ("Compare the file with the one that the microscope saved", "It is converted all the same")
-WARNED = (". NOT A PLAIN SUCCESS: ImProc gave {n} warning(s), which the exit code does not count (see warnings): images, "
+WARNED = (". NOT A PLAIN SUCCESS: ImProc gave {n} warning(s), which the exit code does not count (see warnings{others}): images, "
           "figures or tables of this run or of an earlier one can be wrong or not there. Pass on what the lines say, and "
           "what to do about it")
+OTHER_LINES = ("; of its {total} lines the others are told under source_check, or say that the Java heap can run out, which did "
+               "not happen")
+CUT_MARK = " [...] "
+CUT_LINES = ("a line with [...] is shortened, and names are missing in it: improc_read_records what=run_log, name=WARNING gives "
+             "the whole lines")
+# render and analyse make nothing of a series without a verified OME-TIFF, and their exit code does not count it. How
+# ImProc 1.3.1 and 1.4.0 say so:
+LEFT_OUT = ("NOT rendered because their conversion is not verified", "render: no projection for ", "render: no PNG of ",
+            ": not-verified (conversion status ")
+NOTHING_MADE = (". NOT A PLAIN SUCCESS: {which}: there is no current PNG, figure or table of them, and the exit code does not "
+                "say so")
 # the command did not come to its files: Python or Java did not start, or a part of ImProc is missing
 NOT_STARTED = re.compile(r"Fatal Python error|Error occurred during initialization of VM|.*: No module named |"
                          r"(ImportError|ModuleNotFoundError|SyntaxError)\b")
@@ -206,7 +220,7 @@ def ran_nothing(job: dict) -> bool:
 
 def middle_out(text: str, most: int = 1500) -> str:
     """A long line without its middle: the names stand there, and what to do about them at the end."""
-    return text if len(text) <= most else f"{text[:most // 2]} [...] {text[-(most // 2):]}"
+    return text if len(text) <= most else text[:most // 2] + CUT_MARK + text[-(most // 2):]
 
 
 def meaning(kind: str, code) -> str:
@@ -307,6 +321,10 @@ class Api:
         kind, state, code = job["kind"], job["state"], job.get("exit_code")
         forced = "--force" in (job.get("command") or [])
         out["ok"] = state == FINISHED and code == 0
+        if state != RUNNING and not job.get("command_still_runs") and isinstance(job.get("start"), dict):
+            # nothing goes on any more: only how the job was started, and why a lost one can have ended with the client
+            out["start"] = {k: v for k, v in job["start"].items()
+                            if k in ("method", "tried_before_and_not_used") or k == "warning" and state == LOST}
         if state == RUNNING:
             out["exit_code_meaning"] = ("no result yet: the job has not reported (see note)" if job.get("note") else
                                         "still running: no result yet")
@@ -335,8 +353,12 @@ class Api:
             notes = [middle_out(line) for line in console or () if line.startswith(("NOTE: ", "NOT CHECKED: "))]
             if notes:                                      # ImProc 1.4.0
                 out["console_notes"] = notes[:20]
-                if code in (0, 1) and not busy and any(line.startswith("NOTE: a run in") for line in notes):
-                    out["exit_code_meaning"] += STOPPED_THERE
+            if code in (0, 1) and not busy:
+                stopped = self._stopped_run(job) if code == 1 else None          # ImProc 1.3.1 does not say so
+                if any(line.startswith("NOTE: a run in") for line in notes):
+                    out["exit_code_meaning"] += STOPPED_THERE.format(see="see console_notes")
+                elif stopped:
+                    out["exit_code_meaning"] += STOPPED_THERE.format(see=f"job {stopped}")
         out["console_tail"] = (console or [])[-tail_lines:] if tail_lines else []
         if job.get("run_log"):
             begin, end = self._place_in_log(job)
@@ -377,16 +399,25 @@ class Api:
             return
         said.sort(key=lambda line: not STEP_WARNS.match(line))          # those of a whole step first
         out["warnings"] = {"lines_total": len(said), "lines": [middle_out(line) for line in said[:20]]}
-        said = [line for line in said if HEAP_MAY_FAIL not in line]
+        if any(CUT_MARK in line for line in out["warnings"]["lines"]):
+            out["warnings"]["note"] = CUT_LINES
+        total, said = len(said), [line for line in said if HEAP_MAY_FAIL not in line]
         if not out["ok"] or not said:
             return
         out["plain_success"] = False
-        if "later_run" not in out:           # source_check names these files or series already
-            told = [e["record_warning"] for e in
-                    out.get("source_check", {}).get("converted_with_a_warning", {}).get("series_ok", ())]
-            said = [line for line in said if not any(text in line for text in (*IN_THE_RECORDS, *told))]
+        if "later_run" not in out:           # what source_check says already of a file or series is not said again
+            check = out.get("source_check", {})
+            parts = [(check.get(part, {}), key) for part in ("to_look_at", "converted_with_a_warning")
+                     for key in ("series_ok", "source_files")]
+            named = [e.get("source") or e.get("path") for part, key in parts for e in part.get(key, ())]
+            more = any(part.get(key + "_total", 0) > len(part.get(key, ())) for part, key in parts)       # not all are named
+            told = [e["record_warning"] for e in parts[2][0].get("series_ok", ())]
+            said = [line for line in said if not any(text in line for text in told)
+                    and not (any(text in line for text in IN_THE_RECORDS)
+                             and (more or any(f"WARNING {path}: " in line for path in named)))]
         if said:
-            out["exit_code_meaning"] += WARNED.format(n=len(said))
+            others = OTHER_LINES.format(total=total) if len(said) < total else ""
+            out["exit_code_meaning"] += WARNED.format(n=len(said), others=others)
 
     def _place_in_log(self, job: dict) -> tuple:
         """Where the lines of a job in run.log begin and end (None: at the end of the file); (None, 0) when the file is
@@ -431,6 +462,20 @@ class Api:
                 out["ome_tiffs_not_checked"] = {"files_total": len(loose), "files": loose[:20]}
                 out["exit_code_meaning"] += NOT_LISTED.format(n=len(loose))
         return False
+
+    def _stopped_run(self, check: dict) -> str | None:
+        """The run before a check that was stopped and may have replaced files of the checked folder which the manifests
+        still list as they were. A later run without force keeps those files and does not list them again; one with force
+        that came to its end does."""
+        for j in self.jobs.list():
+            if (j["job_id"] > check["job_id"] or j["kind"] != "convert" or ran_nothing(j) or not (
+                    overlap(check.get("target"), j.get("output_root")) or overlap(check.get("target"), j.get("work_dir")))):
+                continue
+            if j["state"] in (CANCELLED, LOST) or j.get("exit_code") == 130:
+                return j["job_id"]
+            if "--force" in j["command"]:
+                return None
+        return None
 
     def _describe_run(self, job: dict, out: dict, forced: bool) -> None:
         """Add to `out` what ImProc's records and tables say about a catalogue or conversion."""
@@ -505,7 +550,8 @@ class Api:
                 series, counted = records.count_status(entries), entries
                 series["note"] = ("counted now from the conversion records of every series the catalogue marks to "
                                   "convert (not only those this run selected, and including records of earlier runs); "
-                                  "verified_ok = records with status \"ok\"")
+                                  "verified_ok = records with status \"ok\", without those whose OME-TIFF is gone "
+                                  "(OUTPUT_MISSING)")
                 if converts and state != RUNNING and not stale:
                     series["records_written_by_this_job"] = records.count_status(mine)["by_status"]
                     series["note"] += (". records_written_by_this_job is the part of them that is new since the job "
@@ -513,8 +559,9 @@ class Api:
                                        "conversion ended with an error can still have its earlier record with status "
                                        "ok (ERROR lines in run.log)")
                 if none:
-                    series["note"] += (". NO_RECORD = selected by no run yet, or failed with an error that is only in "
-                                       "run.log (improc_read_records what=run_log, name=ERROR): not in failed_records")
+                    series["note"] += (". NO_RECORD = selected by no run yet, or its output folder is no longer there, or "
+                                       "failed with an error that is only in run.log (improc_read_records what=run_log, "
+                                       "name=ERROR): not in failed_records")
                 if waiting:
                     series["waiting_output_moved_aside"] = waiting
                     series["note"] += (". waiting_output_moved_aside = series (FAILED_NOT_CONVERTED) whose earlier output "
@@ -562,14 +609,19 @@ class Api:
                     check["note"] = (f"no line and no record of this job says that {len(earlier)} of the files shown under "
                                      f"incomplete is incomplete (the first: {earlier[0]}): an earlier run found them so, and "
                                      "ImProc keeps its rows and records")
-            if "refused_suspect" in check and state == FINISHED and code == 1 and not stale:
-                try:            # the line counts too: a record of the second in which the job started is not in `mine`
-                    said = self.jobs.console_lines(job["job_id"], SUSPECT_LINE)
-                except OSError:
-                    said = []                                # console_note says so
-                if (any(e["status"] == records.SUSPECT_REFUSED for e in mine)
-                        or any("series not converted" in line for line in said)):
-                    out["exit_code_meaning"] += (". SOURCE REFUSED: " + check["refused_suspect"]["meaning"]
+            if state == FINISHED and code == 1 and not stale:
+                # ImProc writes no record of the refusal over that of an output it had verified before: only its line names the
+                # file then. A record of the second in which the job started is not in `mine`: the line counts too
+                said = [line for line in self._said(job, SUSPECT_LINE) or () if "series not converted" in line]
+                kept = sorted({e["source"] for e in entries if e["verified"]
+                               and any(f"ERROR {e['source']}: {SUSPECT_LINE}" in line for line in said)})
+                if kept:
+                    part = check.setdefault("refused_suspect", {"meaning": records.MEANINGS[records.SUSPECT_REFUSED]})
+                    part["refused_with_an_earlier_output"] = {
+                        "meaning": records.KEPT_TEXT, "source_files_total": len(kept), "source_files": kept[:20]}
+                    out["source_check"] = check
+                if said or any(e["status"] == records.SUSPECT_REFUSED for e in mine):
+                    out["exit_code_meaning"] += (". SOURCE REFUSED: " + records.MEANINGS[records.SUSPECT_REFUSED]
                                                  + " (see source_check.refused_suspect)")
             for key in ("to_look_at", "converted_with_a_warning"):
                 if key in check and out["ok"] and not stale:
@@ -582,7 +634,18 @@ class Api:
             # of the job, not of a later one: null = not known any more, or not known while a record cannot be read (it can
             # hold any status, also a mark of the source file)
             unread = any(e["status"] == records.UNREADABLE for e in counted)
-            wrong = bool(check or absent)
+            left = 0
+            if {"render", "analyse", "analyze"} & set(steps) and not converts and out["ok"] and not stale:
+                if {"--match", "--match-base", "--limit"} & set(job["command"]):      # which series: only the lines say it
+                    left = sum(len(self._said(job, text) or ()) for text in LEFT_OUT)
+                    which = "ImProc left out series of this run that have no verified OME-TIFF (see console_tail)"
+                else:
+                    left = sum(1 for e in entries if e["status"] not in (
+                        records.VERIFIED, records.OUTPUT_MISSING, records.UNREADABLE, records.OUTSIDE))
+                    which = f"{left} series have no verified OME-TIFF (see series)"
+                if left:
+                    out["exit_code_meaning"] += NOTHING_MADE.format(which=which)
+            wrong = bool(check or absent or left)
             out["plain_success"] = None if out["ok"] and (stale or unread and not wrong) else out["ok"] and not wrong
 
         try:
@@ -900,6 +963,7 @@ class Api:
             job.update(command_still_runs=True, error=(
                 f"The command still runs ({lock_text(job['lock_file'])}), but the process that watches it does not "
                 "answer, so it could not be stopped from here. Stop it on the computer itself"))
+            job["start"] = {k: v for k, v in job["start"].items() if k != "meaning"}      # it says that a cancel stops it
         return self._describe(job, 15)
 
     # ------------------------------------------------------------------ records
