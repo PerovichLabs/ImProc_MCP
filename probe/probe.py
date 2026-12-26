@@ -42,6 +42,40 @@ print("in the environment:", [os.path.join(f, n) for f, _, ns in os.walk(ENV) fo
 print("CONDA variables:", {k: v for k, v in os.environ.items() if "CONDA" in k or "JAVA" in k or "MAMBA" in k})
 print("activate.d:", os.listdir(os.path.join(ENV, "etc", "conda", "activate.d")) if os.path.isdir(os.path.join(ENV, "etc", "conda", "activate.d")) else None)
 print("bare python PATH:", subprocess.run([PY, "-c", "import os; print(os.environ['PATH'][:600])"], capture_output=True, text=True).stdout)
+
+import pefile
+for n in ("mkl_intel_thread.3.dll", "mkl_rt.3.dll", "mkl_core.3.dll", "libiomp5md.dll", "libomp.dll"):
+    f = os.path.join(ENV, "Library", "bin", n)
+    if not os.path.isfile(f):
+        print(n, "is not there"); continue
+    pe = pefile.PE(f, fast_load=True); pe.parse_data_directories()
+    v = [e.entries.get(b"FileVersion") for i in getattr(pe, "FileInfo", []) for x in i if hasattr(x, "StringTable") for e in x.StringTable]
+    print(n, os.path.getsize(f), v, "imports", [i.dll.decode() for i in getattr(pe, "DIRECTORY_ENTRY_IMPORT", [])],
+          "delay", [(i.dll.decode(), len(i.imports)) for i in getattr(pe, "DIRECTORY_ENTRY_DELAY_IMPORT", [])])
+LOADED = r"""
+import ctypes, os, sys
+from ctypes import wintypes as w
+k = ctypes.WinDLL("kernel32"); p = ctypes.WinDLL("psapi")
+k.GetCurrentProcess.restype = w.HANDLE
+p.EnumProcessModules.argtypes = (w.HANDLE, ctypes.POINTER(w.HMODULE), w.DWORD, ctypes.POINTER(w.DWORD))
+k.GetModuleFileNameW.argtypes = (w.HMODULE, w.LPWSTR, w.DWORD)
+def loaded():
+    a = (w.HMODULE * 2048)(); n = w.DWORD()
+    p.EnumProcessModules(k.GetCurrentProcess(), a, ctypes.sizeof(a), ctypes.byref(n)); b = ctypes.create_unicode_buffer(1000); out = []
+    for m in a[:n.value // ctypes.sizeof(w.HMODULE)]:
+        k.GetModuleFileNameW(m, b, 1000); out.append(b.value)
+    return [x for x in out if any(s in x.lower() for s in ("omp", "mkl", "blas", "tbb"))]
+import numpy as np
+print("after import:", loaded()); sys.stdout.flush()
+a = np.ones((200, 200)); a @ a
+print("after matmul:", loaded())
+"""
+for name, path in PATHS.items():
+    r = subprocess.run([PY, "-c", LOADED], env=dict(os.environ, PATH=path), capture_output=True, text=True)
+    print("##", name, hex(r.returncode), r.stdout, r.stderr[-300:])
+r = subprocess.run([PY, "-c", "import numpy, os; print(numpy.__file__); numpy.show_config(); print(open(os.path.join(os.path.dirname(numpy.__file__), '_distributor_init.py')).read()); import threadpoolctl; print(threadpoolctl.threadpool_info())"], capture_output=True, text=True)
+print(r.stdout, r.stderr[-500:])
+print("CPU:", os.environ.get("PROCESSOR_IDENTIFIER"), os.cpu_count())
 codes = {}
 for op, code in OPS.items():
     row = []
