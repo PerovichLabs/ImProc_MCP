@@ -5,7 +5,7 @@ was run at the tagged commit itself.
 
 ## What it is
 
-A Model Context Protocol server (stdio) for ImProc 1.3.1. It runs ImProc
+A Model Context Protocol server (stdio) for ImProc 1.3.1 and 1.4.0. It runs ImProc
 through its documented command line, so the outputs and records are those of
 ImProc, and it passes ImProc's exit codes and failures on unchanged. A series
 is reported as converted only when ImProc's own record says it was verified.
@@ -19,8 +19,11 @@ Tools: `improc_environment`, `improc_new_config`, `improc_catalog`,
 ## ImProc version and how it is installed
 
 The server is for ImProc 1.3.1 (tag `v1.3.1`; on PyPI as
-`improc-microscopy==1.3.1`). Every test listed under "Tested" below that
-names ImProc 1.3.0 ran with the server as it was for ImProc 1.3.0.
+`improc-microscopy==1.3.1`) and for ImProc 1.4.0. What was run with 1.4.0
+before its release ran with its code at commit
+`339616646e11aeae1f7e556bdfe558eeced92dc4` of ImProc or at one with the same
+files, which still calls itself 1.3.1. Every test listed under "Tested" below
+that names ImProc 1.3.0 ran with the server as it was for ImProc 1.3.0.
 
 - The documented and tested install is a clone of ImProc at the tag with an
   editable install, into the environment made from ImProc's
@@ -39,7 +42,7 @@ does not provide them.
 ## Tested
 
 Points 1 and 2 ran on hosted continuous integration runners, Linux and
-Windows; points 3 to 5 on Windows workstations.
+Windows; points 3 to 6 on Windows workstations.
 
 The tested commit of the server's code is
 `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`
@@ -50,7 +53,8 @@ Changes to the server's code after that commit, all for ImProc 1.3.1. They were
 tested at commit
 `38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800` on two
 Windows workstations with the Python code of ImProc 1.3.1 (every step
-passed), except those under "After 38e30f01" and "After 075df14d" below:
+passed), except those under "After 38e30f01", "After 075df14d" and "After
+2e3d7437" below:
 
 - `__init__.py`: the server is for ImProc 1.3.1. `improc_environment` reports
   another version as a problem; the server does not refuse it.
@@ -69,8 +73,50 @@ passed), except those under "After 38e30f01" and "After 075df14d" below:
   (`python -m lmproc.tools.check_sources <paths> [--counts]`, reads only).
 - `server.py`: the tool descriptions and the instructions say the above.
 
+After 2e3d7437, the state that point 6 tested. How the server starts jobs and
+opens files did not change; what it says did. Tested against the tests'
+stand-in for ImProc and by comparing the answers with what the real ImProc
+1.3.1 and the code of 1.4.0 did in the same made-up cases, on Linux; the page
+of the release says what was run since:
+
+- The server is for ImProc 1.4.0 too. `improc_environment` gives a list,
+  `improc_versions_expected` (before: `improc_version_expected`).
+- `start` in the answer about a job says first whether the job
+  `goes_on_without_the_client`. A way of starting that was tried and not used
+  is under `tried_before_and_not_used` (before: `problems`). In the test with
+  Claude Desktop (point 6) the old words were read as if the job could be
+  stopped, although it could not.
+- A job that never reported is lost after 300 s, and the answer says so. It
+  said "more than 30 s" before.
+- A series whose record says `ok` and whose OME-TIFF is not there gets the
+  status `OUTPUT_MISSING` and is not counted as verified. Before, it was.
+- Warnings of ImProc that its exit code does not count (lines `WARNING` of a
+  run) are in the answer under `warnings`, and `plain_success` is false. Before,
+  a run that named images as wrong could read as a plain success. ImProc 1.4.0
+  gives such lines for images that an earlier version made.
+- A warning in the record of a series with status `ok` is under
+  `source_check.converted_with_a_warning`, and `plain_success` is false.
+- `REFUSED_SUSPECT_SOURCE` (ImProc 1.4.0 with `convert.on_suspect_source:
+  refuse`) is explained as a refused file and not as a crash, under
+  `source_check.refused_suspect`.
+- `series_with_too_long_paths`: series that ImProc 1.4.0 holds back because of
+  the length of an output path. `plain_success` is false.
+- The meanings of `FAILED_NOT_CONVERTED` and `NO_RECORD` are right for both
+  versions: ImProc 1.4.0 writes a record, with the error, where 1.3.1 writes
+  none.
+- `unreadable_source_files`: the text says to read the reason of ImProc first,
+  because 1.4.0 says there what to do, and reasons are cut at 1,500 characters
+  instead of 500.
+- A record of another source file or series is recognised whatever its status
+  is. A path that was recorded on Windows is compared rightly on Linux.
+- `exit_code_meaning` repeats the last line of ImProc, which names the steps
+  that failed, and knows exit code 130 (stopped from outside).
+- `improc_verify_output` gives the lines `NOTE:` of ImProc 1.4.0 about a run
+  that was stopped (`console_notes`).
+
 After 075df14d, the state that point 5 tested (tested against the tests'
-stand-in for ImProc, on hosted runners with Linux and Windows):
+stand-in for ImProc, on hosted runners with Linux and Windows, and at commit
+2e3d7437 on a workstation, point 6):
 
 - Windows does not open a file for the instant in which another process gives
   it its name, or for as long as a program such as a virus scanner has it for
@@ -307,6 +353,28 @@ Tests
    132 passed and 14 skipped without the real ImProc; with it, two runs of
    146 tests ended with 1 and with 3 failed tests, all with this error.
 
+6. The same workstation as in point 5, at commit
+   `2e3d7437d892399af7d4894cf36bbf15d4231d449adcc18f99d3c7e376c499cb`,
+   with ImProc 1.3.1 from PyPI. Every step passed:
+   - the fault of point 5 did not come back: a test made for it had 8,044
+     errors in 32,483 reads with the server of point 5 and none in 99,291
+     reads with this one, and five runs of the server's tests with the real
+     ImProc ended with 173 passed and 4 skipped each (163 passed and 14
+     skipped without it);
+   - a run of 7 series went on after the client was closed, 7 of 7 verified;
+   - folders and files named with German and Chinese letters: converted and
+     verified;
+   - WMI refused, simulated: the job was started as an ordinary child process,
+     the answer said so, and it ended with the client. It was shown as
+     `running` with a note as long as it had not reported, then as `lost`;
+   - Claude Desktop 19.56994.1.0 with the extension file: the extension was
+     installed, a conversion of 7 series was started from a chat, Claude
+     Desktop was closed while it ran, and the job ended with exit code 0 and 7
+     of 7 series verified. It was found again after the next start. The job
+     had only about 2 s to go when Claude Desktop was closed; the run through
+     the SDK client is the one with a wide margin. After the installation the
+     extension was off until it was switched on by hand.
+
 ### Found by the run with the real ImProc and corrected
 
 - On Windows the first start of a job took about 30 s. The server showed a
@@ -328,10 +396,12 @@ Tests
 
 ## Not tested
 
-- Desktop client applications. The MCP Python SDK client, a plain stdio client
+- Desktop client applications other than Claude Desktop with the extension
+  file on Windows (point 6). The MCP Python SDK client, a plain stdio client
   and, on Linux, Claude Code 2.1.357 and the MCP Inspector 2.20.0 were used;
-  Claude Desktop, VS Code and Cursor were not run, and their configuration
-  examples follow their documentation.
+  VS Code, Cursor and the configuration file of Claude Desktop were not tried,
+  and their configuration examples follow their documentation.
+- ImProc 1.4.0 as released: see "ImProc version and how it is installed".
 - Windows systems where WMI process creation is forbidden by policy (only
   simulated, point 5). If neither the breakaway nor the WMI start works, the job is started as a
   child, `job.json` says so, and the job ends when the client is closed.
@@ -354,9 +424,10 @@ Tests
 
 ## Known limits
 
-- ImProc refuses an output path of more than 250 characters, on every system
+- ImProc writes no output path of more than 250 characters, on every system
   and also with `LongPathsEnabled` = 1: exit code 1, and `run.log` says by how
-  much `output_root` must be shortened (real, on Linux).
+  much `output_root` must be shortened (real, on Linux). ImProc 1.3.1 then
+  converts nothing, ImProc 1.4.0 the other series.
 - One job at a time on a work folder; a second one is refused.
 - A job that is `lost` may still be running; the lock file in the work
   folder tells.

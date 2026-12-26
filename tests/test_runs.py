@@ -193,13 +193,38 @@ def test_lost_job_is_failed(site):
     job = site.api.job_result("20000101-000000-abcdef", wait_seconds=0)
     assert job["state"] == "lost" and job["ok"] is False and job["exit_code"] is None
     assert "treat the run as failed" in job["exit_code_meaning"]
+    assert "has not reported at all within 300 s" in job["exit_code_meaning"] and "30 s" not in job["exit_code_meaning"]
 
     # with a heartbeat, the heartbeat time counts, however new job.json is
     os.utime(os.path.join(folder, "job.json"))
     with open(os.path.join(folder, "heartbeat"), "w", encoding="utf8") as fh:
         fh.write("x")
     os.utime(os.path.join(folder, "heartbeat"), (slow, slow))
-    assert site.api.job_status("20000101-000000-abcdef")["state"] == "lost"
+    job = site.api.job_status("20000101-000000-abcdef")
+    assert job["state"] == "lost" and "has not reported for more than 30 s" in job["exit_code_meaning"]
+
+
+@pytest.mark.parametrize("refused", [(), ("breakaway",), ("breakaway", "wmi"), ("breakaway", "wmi", "child")])
+def test_the_start_says_first_whether_the_job_needs_the_client(site, monkeypatch, refused):
+    """The three ways of Windows, on every system: a way that did not work is no statement about the one that did."""
+    def way(method):
+        def start(runner, folder):
+            if method in refused:
+                raise OSError(f"{method} did not work")
+        return start
+    ways = ("breakaway", "wmi", "child")
+    monkeypatch.setattr(jobs_module, "START_METHODS", ways)
+    monkeypatch.setattr(jobs_module, "_START", {method: way(method) for method in ways})
+    job = site.api.jobs.start("convert", ["x"], {})
+    start = job["start"]
+    assert start["method"] == ways[min(len(refused), 2)] and list(start)[:2] == ["method", "goes_on_without_the_client"]
+    assert start.get("tried_before_and_not_used", []) == [f"{m}: {m} did not work" for m in refused[:2]]
+    if len(refused) < 2:
+        assert start["goes_on_without_the_client"] is True and "goes on when the client" in start["meaning"]
+        assert "warning" not in start and job["state"] == "running"
+    else:
+        assert start["goes_on_without_the_client"] is False and "it ends" in start["warning"] and "meaning" not in start
+        assert job["state"] == ("finished" if len(refused) == 3 else "running")
 
 
 def test_unknown_job(site):

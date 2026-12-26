@@ -3,8 +3,8 @@
 <!-- mcp-name: io.github.PerovichLabs/improc-mcp -->
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server for
-[ImProc](https://github.com/reillyperovich/ImProc) 1.3.1. It lets an MCP client catalogue microscope vendor
-files, convert them to verified OME-TIFF, check the outputs and read the records of a run.
+[ImProc](https://github.com/reillyperovich/ImProc) 1.3.1 and 1.4.0. It lets an MCP client catalogue microscope
+vendor files, convert them to verified OME-TIFF, check the outputs and read the records of a run.
 
 The server does not convert anything itself. Each tool runs ImProc's documented command line in a subprocess
 (`python -m lmproc ...`, `python -m improc verify ...`), so the outputs and records are exactly those of ImProc.
@@ -55,13 +55,19 @@ micromamba run -p <prefix> python -m pip install improc-mcp==0.1.0
 `<prefix>` is the folder the environment is made in. The server is then `<prefix>\Scripts\improc-mcp.exe`
 (`<prefix>/bin/improc-mcp` on Linux), and the commands below are run as `micromamba run -p <prefix> ...`.
 
+**ImProc 1.4.0.** The commands name ImProc 1.3.1. The server works with ImProc 1.4.0 in the same way: when that version is on
+the page of its [releases](https://github.com/reillyperovich/ImProc/releases), write `1.4.0` in place of `1.3.1` in every
+command of this section. Make a new environment for it from its own `environment-lmproc.yml`, which holds one package more
+(`h5py`); if you keep the one of 1.3.1, give the new one another name (`conda env create -n lmproc-1.4.0 -f ...`). Before you
+use it on outputs that ImProc 1.3.1 made, read [After an upgrade of ImProc](#after-an-upgrade-of-improc).
+
 The clone at the tag is the route this server is tested with, and the one to use for work whose records must
 name the code that made them. ImProc 1.3.1 is also on PyPI as `improc-microscopy==1.3.1`, the same code as the
 tag: `python -m pip install --no-deps improc-microscopy==1.3.1` in the environment installs it without a clone (the file
-`requirements-improc.txt` of this repository names the same version, for `pip install --no-deps -r`). ImProc then cannot tell its commit: `run.log` reads `lmproc 1.3.1 git None` and the conversion records
-hold no commit (the version, 1.3.1, is still recorded). Use this only where that is acceptable. The conda
-environment is needed either way, and its file `environment-lmproc.yml` comes from the ImProc repository at
-the tag.
+`requirements-improc.txt` of this repository names the same version, for `pip install --no-deps -r`). ImProc then cannot
+tell its commit: `run.log` reads `lmproc 1.3.1 git None` and the conversion records hold no commit (the version, 1.3.1,
+is still recorded). Use this only where that is acceptable. The conda environment is needed either way, and its file
+`environment-lmproc.yml` comes from the ImProc repository at the tag.
 
 ImProc reads its commit with `git`, so `git` must be found on the `PATH` the server is started with.
 
@@ -104,11 +110,10 @@ short, so the answer then says "not verified" and why.) This arrangement was tes
 ### Claude Desktop extension (experimental)
 
 `improc-mcp-<version>.mcpb` on the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) installs
-this server in Claude Desktop without editing a configuration file. It is for Windows and Linux. It was tested on Linux
-with the MCP Python SDK client only, not in Claude Desktop itself and not on Windows, unless the page of the release says
-otherwise.
+this server in Claude Desktop without editing a configuration file. It is for Windows and Linux. It was tried in Claude
+Desktop on one Windows workstation, with one conversion; on Linux it was tested with the MCP Python SDK client only.
 
-The extension does not contain ImProc: install ImProc 1.3.1 with its conda environment first (see
+The extension does not contain ImProc: install ImProc with its conda environment first (see
 [Install](#install)). `improc-mcp` itself need not be installed in that environment.
 
 1. Download the `.mcpb` file.
@@ -117,7 +122,9 @@ The extension does not contain ImProc: install ImProc 1.3.1 with its conda envir
    Select Install, then confirm.
 3. Fill in two settings: the folder of the ImProc environment (for example `C:\Users\you\miniforge3\envs\lmproc`) and
    the folders the server may read and write.
-4. Ask Claude to call `improc_environment`: the answer must hold `"ok": true`.
+4. **Look whether the extension is switched on, and switch it on if it is not.** On the workstation where it was tested
+   it was off after the installation. While it is off, Claude only says that it has no such tool.
+5. Ask Claude to call `improc_environment`: the answer must hold `"ok": true`.
 
 Installing it needs an internet connection, and a later start can need it too: the Python packages of the server come
 from pypi.org and, if needed, Python from github.com. On a computer without internet use the configuration file below.
@@ -239,9 +246,10 @@ with `improc_job_status` or `improc_job_result`.
   every process in it when the client closes (clients built on the MCP Python SDK do). The server starts the job
   with a request to leave the Job Object and checks that it has left; if it has not, it starts the job through
   Windows Management Instrumentation (`Win32_Process.Create`, called with `powershell.exe`), which is outside
-  the client's Job Object. A job records how it was started under `start` (`method`: `breakaway`, `wmi` or
-  `child`; `session` on Linux and macOS). `child` means that neither way worked: the job is then an ordinary
-  child process, ends when the client closes, and says so under `start.warning`.
+  the client's Job Object. A job records under `start` whether it `goes_on_without_the_client`, and the `method` of the
+  start: `breakaway`, `wmi` or `child` (`session` on Linux and macOS). `child` means that neither way worked: the job is
+  then an ordinary child process, ends when the client closes, and says so under `start.warning`. What failed before the
+  `method` that was used stands in `start.tried_before_and_not_used`; it is no statement about the job.
 - Only one job at a time may use a `work_dir`. While a command runs, the process that runs it holds a lock on
   `.improc_mcp_job.lock.tmp` in the `work_dir`, so a second start is refused also when the first job is shown
   as `lost` but its command still runs. `improc_qa` is refused in the same way while a run is going on. A run of ImProc
@@ -271,14 +279,17 @@ The answer about a catalogue or conversion counts the series by the status of th
   `records_written_by_this_job` says how many records are new.
 - **After a later run on the same `work_dir`** the records of both are the same files. The answer about the earlier job
   then holds `later_run`, its counts are those of now, and the `plain_success` of a job with exit code 0 is `null` (not
-  known any more). Its exit code and its lines of the console and of `run.log` stay its own; when no line of `run.log` is
-  known to be of the job, because the file was removed or replaced since, `run_log_note` says so. A later job that ran
-  nothing does not count.
+  known any more), or `false` when the job's own console output holds a warning. Its exit code and its lines of the console
+  and of `run.log` stay its own; when no line of `run.log` is known to be of the job, because the file was removed or
+  replaced since, `run_log_note` says so. A later job that ran nothing does not count.
 - When the console output or `run.log` cannot be read, `console_note` or `run_log_note` says why; the state, the exit code
   and the counts stay as they are. What only the console output can say is then missing: the words `SOURCE INCOMPLETE`
   for a file of which this job wrote no record, and that a file was found incomplete by an earlier run only.
-- `NO_RECORD` is the status of a series that no run has selected yet, or whose conversion ended with an error for which
-  ImProc writes no record (for example a full disk). The error is in `run.log`: `what=run_log` with `name=ERROR`.
+- `NO_RECORD` is the status of a series that no run has selected yet, that a run was stopped before, or whose conversion
+  ended with an error for which ImProc writes no record (1.3.1, for example a full disk; ImProc 1.4.0 then writes
+  `FAILED_NOT_CONVERTED` with the error). The error is in `run.log`: `what=run_log` with `name=ERROR`.
+- `OUTPUT_MISSING` is the status of a series whose record says `ok` and whose OME-TIFF is not there: it was moved, renamed
+  or deleted since. It is not counted as verified, whatever the exit code of the run says.
 - `improc_read_records` always counts every record. While a job runs, its answer names it under `running_job`.
 - `RECORD_UNREADABLE` is the status this server gives when the record of a series could not be read; the series is not
   counted as verified, and `record_error` says why. On Windows another program, for example a virus scanner, can have a
@@ -300,12 +311,17 @@ Passed through from ImProc, with the meaning as text in `exit_code_meaning`.
 | `improc_check_sources` | no file was found incomplete (marked files, and files counted as `not checked`, do not change the code) | a file is incomplete or not readable, a folder could not be listed, or no vendor file was found | nothing was checked |
 | `improc_verify_output` | every listed data file matches and none is missing (a changed run record, such as a `conversion.json` or a log, is only named in the console lines; an OME-TIFF that no manifest lists is named in the answer, see below) | a data file differs or a file is missing (for a replaced file the line says where it was moved to) | nothing was checked, or the check ended early at a manifest or file that cannot be read |
 | `improc_verify_series` | verified | not verified: the pixels, or only metadata such as channel names (the lines `FAIL` say which), or the OME-TIFF could not be read to its end | nothing was verified, for example because a file cannot be read (also an OME-TIFF that is cut very short) |
-| `improc_qa` | every series in scope converted and analysed | at least one was not, the scope is empty, or a table of the steps `render` or `analyse` is not there and nothing was checked | nothing was checked |
+| `improc_qa` | every series in scope converted and analysed (what the catalogue holds back or leaves out is not in scope) | at least one was not, or its analysis is not of the present image (1.4.0); the scope is empty; a table of the steps `render` or `analyse` is not there and nothing was checked; or only the manifest of the check could not be written (1.4.0) | nothing was checked |
+
+A run that is stopped from outside (Ctrl+C or a signal to ImProc) ends with exit code 130 and is failed. `improc_cancel_job`
+gives the state `cancelled`, whatever the number is.
+
+With exit code 1 ImProc says in its last line which steps failed. `exit_code_meaning` repeats that line behind `ImProc says:`.
 
 ### Incomplete and marked source files
 
 ImProc checks each source file before it opens it, and the server passes the result on in words of its own, so
-that neither case is read as something else:
+that no case is read as something else:
 
 - **Incomplete (cut short).** ImProc refuses the file as a whole: every series of it gets the status
   `REFUSED_INCOMPLETE_SOURCE` and the run ends with exit code 1. The job answer then says `SOURCE INCOMPLETE`
@@ -318,16 +334,27 @@ that neither case is read as something else:
   `series_status`, and the counts have `verified_ok_to_look_at`. `improc_read_records` gives the same
   `source_check` with `what=overview`, `series_status` and `summary` (there with the counts of `summary.json`),
   and the table itself with `what=source_checks`.
+- **Marked, and refused on request.** With `convert.on_suspect_source: refuse` in the configuration (ImProc 1.4.0) the
+  same files are not converted. Their series get the status `REFUSED_SUSPECT_SOURCE`, the run ends with exit code 1, and
+  the answer says `SOURCE REFUSED` and names the files under `source_check.refused_suspect`.
+- **Converted with a warning in its record.** ImProc 1.4.0 writes a `warning` into the record of some series with status
+  `ok`, for example when blocks of an `.ims` image are not in the file. `plain_success` is `false`, and
+  `source_check.converted_with_a_warning` gives the series with the words of ImProc.
 
-`plain_success` is true only for exit code 0 with no incomplete and no marked source file, and when the catalogue step of
-this run left out no image of the kinds that the next section marks with **0**. It is `null` (not known) after a later
-run on the same `work_dir`, and when a conversion record could not be read (`RECORD_UNREADABLE`) and nothing else shows
-already that the run was no plain success. A run without that step
-(`steps="convert"`) does not repeat what an earlier catalogue left out; `improc_read_records` (`what=overview`) names it.
+ImProc also gives warnings that belong to a run and not to one source file, for example that images made by an earlier
+version can be wrong and must not be used. Its exit code does not count them. The answer about the job holds these lines
+under `warnings`, and `plain_success` is `false`.
 
-`improc_check_sources` knows the structure of some formats only. In `.oib`, `.oir`, `.oif` and `.ims` files, and in a
-`.vsi` without `.ets` files, it looks only for zeros at the end; without them it counts these files as `not checked`,
-which says nothing about them.
+`plain_success` is true only for exit code 0 without all of the following: a warning in the console output of the job; a
+source file that is incomplete or marked; a record with a warning; a record of which the OME-TIFF is missing; and an image
+that the catalogue step of this run left out and that the next section marks with **0**. It is `null` (not known) after a
+later run on the same `work_dir`, when a conversion record could not be read (`RECORD_UNREADABLE`) and when the console
+output could not be read, unless something else shows already that the run was no plain success. A run without the catalogue
+step (`steps="convert"`) does not repeat what an earlier catalogue left out; `improc_read_records` (`what=overview`) names it.
+
+`improc_check_sources` knows the structure of some formats only. In `.oib`, `.oir` and `.oif` files, and in a `.vsi`
+without `.ets` files, it looks only for zeros at the end; without them it counts these files as `not checked`, which says
+nothing about them. ImProc 1.3.1 does the same with `.ims` files; ImProc 1.4.0 knows their structure.
 
 ### Files and images that the catalogue leaves out
 
@@ -335,10 +362,11 @@ These are in no count of series, so the answer of the job and `improc_read_recor
 
 | Key | What it means | Exit code |
 |---|---|---|
-| `unreadable_source_files` | ImProc could not open the file. A file that is cut short can be the cause, for example a `.vsi` whose `.ets` file is incomplete; it does not get the status `REFUSED_INCOMPLETE_SOURCE`. Run `improc_check_sources` on it. | 1 |
+| `unreadable_source_files` | ImProc could not open the file, or refuses to. The `reason` of each file comes first: ImProc 1.4.0 says there what to do, for example about the names or the tiles of `.czi` files, or that the file is incomplete. When it holds only an error of Bio-Formats, a file that is cut short can be the cause, for example a `.vsi` whose `.ets` file is incomplete: run `improc_check_sources` on it. These files do not get the status `REFUSED_INCOMPLETE_SOURCE`. | 1 |
 | `folders_not_read` | A source folder is not there or cannot be read, for example on a drive that is not connected. | 1 |
 | `series_without_a_date` | Images for which the file gives no acquisition date, for example `.ims` files. ImProc holds them back (action `hold:NODATE`) unless the configuration says `undated.action: convert`. | **0** |
-| `source_files_without_pixel_data` | The file is there and its pixel files are not, for example a `.vsi` without its folder of `.ets` files. `converted_copy` names a file of the same name elsewhere in the sources that the catalogue marks for conversion: a copy, or another image with that name. | **0** |
+| `series_with_too_long_paths` | Series with an output path of more than 250 characters. ImProc 1.4.0 holds them back and converts the others; ImProc 1.3.1 stops the catalogue step instead. | 1; **0** for a run whose `match` does not select them |
+| `source_files_without_pixel_data` | The file is there and its pixel files are not, for example a `.vsi` without its folder of `.ets` files, or (with ImProc 1.4.0) an `.oif` without its folder; ImProc 1.3.1 counts such an `.oif` as unreadable. `converted_copy` names a file of the same name elsewhere in the sources that the catalogue marks for conversion: a copy, or another image with that name. | **0** |
 | `source_files_taken_for_thumbnails` | ImProc found nothing but 8-bit colour images of at most 1024 x 1024 pixels, which it takes for thumbnails. The image can be a real one; for a `.vsi` it can also mean that its `.ets` files hold no image that can be read. | **0** |
 | `series_left_out` | How many single series a rule leaves out, by action: `skip:thumbnail`, `skip:lasx_derived`, `skip:duplicate-series` and `skip:class-not-in-include_classes`. | 0 |
 | `files_left_out` | How many files ImProc never converts, by class and ending: `other` (it takes only `.vsi`, `.lif`, `.oif`, `.oib`, `.oir`, `.czi`, `.nd2`, `.lsm` and `.ims`), `derived_tif` (every `.tif`, taken for an export) and `duplicate` (another file with the same images stands for this one, and can itself be held back or fail). | 0 |
@@ -358,15 +386,17 @@ is counted as a converted series. For `improc_verify_output` this means:
   at its end, so the outputs of a run that was stopped can be in none. The answer names them under
   `ome_tiffs_not_checked`.
 - While a run is at work on the same folder, a file that it replaces counts as changed or missing until its new manifest
-  is written. The answer says so when a run of this server was at work during the check.
+  is written. The answer says so when a run of this server was at work during the check. After a run that was stopped,
+  ImProc 1.4.0 says so in a line `NOTE:`, which the answer holds under `console_notes`.
 - A file that only the manifest of an earlier run lists (these manifests are in folders `_superseded`) is checked against
   that one. `include_superseded` checks every earlier manifest in full: files that a later run replaced are then reported
   as changed or missing, with exit code 1.
 
 ### Limits
 
-- ImProc refuses output paths of more than 250 characters, also on Windows with `LongPathsEnabled` = 1: exit code 1, and
-  `run.log` says by how much `output_root` must be shortened.
+- ImProc writes no output paths of more than 250 characters, also on Windows with `LongPathsEnabled` = 1: exit code 1, and
+  `run.log` says by how much `output_root` must be shortened. ImProc 1.3.1 then converts nothing; ImProc 1.4.0 converts the
+  other series (`series_with_too_long_paths`).
 - `jobs` is the number of source files converted at the same time, each in its own process with its own Java
   virtual machine (ImProc's `--jobs`; the number of workers is the smaller of `jobs` and the number of files).
   It does not split the series of one file: one large file with many series uses one worker whatever `jobs` is.
@@ -383,6 +413,18 @@ is counted as a converted series. For `improc_verify_output` this means:
 - `improc_read_records` with `what=series_record` leaves out the per-plane lists unless `full=true`; a long record then
   comes in parts, with `next_offset`. When series in several folders have the same `out_base`, give the name as
   `out_folder/out_base`.
+
+### After an upgrade of ImProc
+
+ImProc 1.4.0 can go on with outputs that ImProc 1.3.1 made. What changes is in its `docs/UPGRADING.md`. For this server:
+
+- Start the first run with `steps="convert"`, and read `warnings` in the answer. ImProc 1.4.0 names there the images of the
+  earlier version that are wrong or can be wrong, and says what to do. A run with the catalogue step refuses some of these
+  source files (`unreadable_source_files`) and then no longer names the images that were made from them.
+- A series can get another status, and a run another exit code, because the newer version finds more. The server passes
+  this on; the texts under `meaning` name the version where it matters.
+- A configuration written with ImProc 1.4.0 holds the setting `convert.on_suspect_source`. ImProc 1.3.1 does not know it
+  and refuses the configuration with exit code 2.
 
 ## Tests
 
@@ -408,7 +450,7 @@ pytest keeps the folders of its last three runs: after the tests about 8 MB rema
 folder (`pytest-of-<user>`). To have them in a folder of your choice, which you can then delete, run
 `python -m pytest --basetemp=<folder>` (pytest empties that folder at the start).
 
-One more set of tests, `tests/test_real_improc.py`, runs the server against the real ImProc 1.3.1 with Java and
+One more set of tests, `tests/test_real_improc.py`, runs the server against the real ImProc, 1.3.1 or 1.4.0, with Java and
 Bio-Formats. It is skipped unless `IMPROC_MCP_REAL_SERVER` holds the path of the `improc-mcp` of an environment
 installed as above:
 
@@ -429,14 +471,15 @@ the clone, or `none` for an ImProc installed from a wheel or from PyPI, whose re
 the records may name any commit or none, and `run.log` must name the same.
 
 Continuous integration runs these tests on Linux and Windows, in an environment built with micromamba from ImProc's
-`environment-lmproc.yml` at the tag `v1.3.1`, and twice in each: first with ImProc installed from the clone at the tag,
-then with ImProc built from the clone as a wheel and installed in its place, as an install from PyPI would do it. This is
-one small file of one vendor format on a hosted runner; it does not replace a test on a workstation with real data.
+`environment-lmproc.yml`, once with ImProc at the tag `v1.3.1` and once with the code of 1.4.0 at a commit before its
+release. Each time they run twice: first with ImProc installed from the clone, then with ImProc built from the clone as a
+wheel and installed in its place, as an install from PyPI would do it. This is one small file of one vendor format on a
+hosted runner; it does not replace a test on a workstation with real data.
 
 ### Tested and not tested
 
-Earlier states of the server's code were tested on Windows workstations, the last three of them at the commits below;
-every step passed at the first two.
+Earlier states of the server's code were tested on Windows workstations, the last four of them at the commits below;
+every step passed at the first two and at the last.
 [RELEASE_NOTES_0.1.0.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/RELEASE_NOTES_0.1.0.md) says what was
 run, and lists every later change to the server's code. A version is tagged only after its own commit has been tested
 on a workstation; the page of the [release](https://github.com/PerovichLabs/ImProc_MCP/releases) says what was run.
@@ -451,17 +494,21 @@ on a workstation; the page of the [release](https://github.com/PerovichLabs/ImPr
   vendor files: every step with them gave the values that were expected, also a conversion through a junction and a
   `.vsi` whose `.ets` file was cut short. The server's own tests found one fault: now and then a question in the instant
   in which a job ended was answered with an error instead of the result.
+- `2e3d7437d892399af7d4894cf36bbf15d4231d449adcc18f99d3c7e376c499cb`, with ImProc 1.3.1 from PyPI: the fault did not come
+  back in five runs of the server's tests nor in a test made for it, and the Claude Desktop extension was installed and
+  used (Claude Desktop 19.56994.1.0). A conversion started there went on when Claude Desktop was closed, and was found
+  again after the next start.
 
-Later changes: how the server opens files that Windows refuses for an instant (the fault above, and the same pattern for
-ImProc's records), and what it says about a record that it cannot open and a job that has not reported yet. They were
-tested against the tests' stand-in for ImProc, on Linux and Windows.
+Later changes: what the server says about ImProc 1.4.0, and what it says about how a job was started, about a job that never
+reported and about an OME-TIFF that is missing. How it starts jobs and opens files did not change. The answers were compared
+with what ImProc 1.3.1 and the code of 1.4.0 did in the same made-up cases, on Linux.
 
 With Claude Code 2.1.357 on Linux, conversions, a cut source file, a file that ends in zeros and a folder outside the
 roots were tried with two models; each time the model reported what the server had answered.
 
 Not tested, unless the page of the release says otherwise:
 
-- a desktop client application on Windows or macOS (Claude Desktop, VS Code, Cursor and others);
+- VS Code, Cursor and other desktop clients; Claude Desktop with the configuration file, and on Linux and macOS;
 - a drive letter that was mapped in another logon session than the one the server runs in;
 - a symbolic link that leads out of the root, on Windows (the test is skipped where the user has no right to
   make symbolic links; a junction that leads out is tested and refused);
@@ -483,9 +530,9 @@ holds both. ImProc and this server are by Reilly Perovich,
 
 ## Versions
 
-A version is a tag `vX.Y.Z` with a release page and the same version on PyPI. Each one names the version of ImProc it was
-tested with; this one is for ImProc 1.3.1. While the first number is 0, a new second number can change the names or the
-answers of the tools; the release page says so.
+A version is a tag `vX.Y.Z` with a release page and the same version on PyPI. Each one names the versions of ImProc it was
+tested with; this one is for ImProc 1.3.1 and 1.4.0. While the first number is 0, a new second number can change the names
+or the answers of the tools; the release page says so.
 
 ## Help and security
 

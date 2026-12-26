@@ -26,6 +26,9 @@ RUNNING, FINISHED, CANCELLED, LOST = "running", "finished", "cancelled", "lost"
 LOST_TEXT = (f"The process that runs ImProc has not reported for more than {int(HEARTBEAT_MAX_AGE)} s and left no exit "
              "code: most likely it ended (the computer was shut down, or the process was stopped from outside). "
              "Nothing is known about the result beyond ImProc's own records")
+NEVER_TEXT = (f"The process that runs ImProc has not reported at all within {int(START_MAX_AGE)} s of the start and left no "
+              "exit code: most likely it ended before its first report (the computer was shut down, or the process was "
+              "stopped from outside). Nothing is known about the result beyond ImProc's own records")
 LOST_RUN = "; treat the run as failed and run it again: ImProc resumes and skips the series it had verified."
 LOST_CHECK = ". This is not a result: nothing is known about the files from this check; run it again."
 
@@ -74,6 +77,9 @@ BREAKAWAY, WMI, CHILD, SESSION = "breakaway", "wmi", "child", "session"
 # (refused unless the job allows it), then through WMI (the process is then created by the WMI service, not by
 # this server), and only if both fail as an ordinary child process, which the job record then says.
 START_METHODS = (BREAKAWAY, WMI, CHILD) if os.name == "nt" else (SESSION,)
+# What a client is told about the start. First whether the job depends on the client, then what was tried before: read
+# without that, "breakaway: the process is still in a Job Object" was taken for the state of a job that WMI had started.
+GOES_ON_TEXT = "the job goes on when the client or this server is closed; improc_cancel_job stops it"
 CHILD_TEXT = ("this job could not be started outside the process group of the client: it ends, without an exit "
               "code, if the client that started this server is closed before the job has ended")
 
@@ -115,7 +121,7 @@ def _start_breakaway(runner: list, folder: str) -> None:
                             | subprocess.CREATE_BREAKAWAY_FROM_JOB)
     try:
         if _in_a_job(proc._handle):
-            raise OSError("the process is still in a Job Object")
+            raise OSError("not possible here (a new process stays in a Job Object)")
         proc.stdin.write(b"go\n")
     finally:
         proc.stdin.close()                 # without "go" the runner ends and has done nothing
@@ -179,22 +185,23 @@ class JobStore:
         # by file, not by -m: the runner needs nothing but the standard library, and no PYTHONPATH is set that
         # the ImProc command would inherit
         runner = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_runjob.py"), folder]
-        problems = []
+        failed = []
         for method in START_METHODS:
             # written before each attempt: the runner reads job.json as soon as it runs
-            note = dict(problems=problems) if problems else {}
-            if method == CHILD and os.name == "nt":
-                note["warning"] = CHILD_TEXT
-            write_json_atomic(os.path.join(folder, "job.json"), {**job, "start": {"method": method, **note}})
+            start = {"method": method, "goes_on_without_the_client": method != CHILD}
+            start.update({"warning": CHILD_TEXT} if method == CHILD else {"meaning": GOES_ON_TEXT})
+            if failed:
+                start["tried_before_and_not_used"] = failed
+            write_json_atomic(os.path.join(folder, "job.json"), {**job, "start": start})
             try:
                 _START[method](runner, folder)
                 break
             except (OSError, subprocess.SubprocessError) as err:
-                problems.append(f"{method}: {err}")
+                failed.append(f"{method}: {err}")
         else:
             write_json_atomic(os.path.join(folder, "exit.json"),
                               {"exit_code": None, "ended_utc": utc_now(), "cancelled": False,
-                               "error": "the job could not be started: " + "; ".join(problems)})
+                               "error": "the job could not be started: " + "; ".join(failed)})
         return self.get(job_id)
 
     def get(self, job_id: str, wait: float | None = None) -> dict:
@@ -214,7 +221,8 @@ class JobStore:
                     job[key] = end[key]
             return job
         beat = os.path.join(folder, "heartbeat")
-        if os.path.isfile(beat):
+        reported = os.path.isfile(beat)
+        if reported:
             try:                            # the runner's own clock; on a share the file time is the server's
                 with open_to_read(beat, encoding="utf8", wait=wait) as fh:
                     last = dt.datetime.fromisoformat(fh.read().strip()).timestamp()
@@ -229,7 +237,8 @@ class JobStore:
             job.update(state=RUNNING, exit_code=None)
         else:
             job.update(state=LOST, exit_code=None,
-                       error=LOST_TEXT + (LOST_RUN if job.get("kind") in ("catalog", "convert") else LOST_CHECK))
+                       error=(LOST_TEXT if reported else NEVER_TEXT)
+                       + (LOST_RUN if job.get("kind") in ("catalog", "convert") else LOST_CHECK))
         return job
 
     def list(self, damaged: list | None = None) -> list:

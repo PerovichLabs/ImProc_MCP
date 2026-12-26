@@ -22,7 +22,9 @@ What was also tried with this server says so.
 
 ## Claude Desktop (Windows, macOS, Linux)
 
-*Not yet tried with this server.*
+*Tried with version 19.56994.1.0 on Windows, with the extension file ([README](../README.md), "Claude Desktop extension"): one
+conversion, which went on after Claude Desktop was closed. The way with the configuration file, below, was not tried, nor was
+macOS or Linux.*
 
 Open Settings, Developer, Edit Config, or open the file:
 

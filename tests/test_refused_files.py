@@ -120,7 +120,9 @@ def test_lines_that_stay_refused_do_not_take_the_answer_away(site, monkeypatch, 
     lines = "console_tail" if name == "console.txt" else "run_log_tail"
     assert before.pop(lines) and asked.pop(lines) == []
     if name == "console.txt":          # a record of the second in which the job started does not say whose it is
-        assert before.pop("exit_code_meaning").startswith(asked.pop("exit_code_meaning"))
+        known, said = before.pop("exit_code_meaning"), asked.pop("exit_code_meaning")
+        assert "ImProc says: exit code 1: " in known and "ImProc says" not in said
+        assert known.split(". ImProc says: ")[0] == said.split(". SOURCE INCOMPLETE: ")[0]
     assert asked == before
     os.remove(os.path.join(site.work, "run.log"))
     asked = site.api.job_status(run["job_id"])

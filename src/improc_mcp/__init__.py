@@ -3,6 +3,6 @@
 
 __version__ = "0.1.0"
 
-# The ImProc release this server was written and tested against. The server runs whatever ImProc is
-# installed beside it and reports a different version; it does not refuse it.
-IMPROC_VERSION = "1.3.1"
+# The versions of ImProc this server was written for. The server runs whatever ImProc is installed beside
+# it and reports a different version; it does not refuse it.
+IMPROC_VERSIONS = ("1.3.1", "1.4.0")

@@ -18,7 +18,13 @@ the convert step writes source_checks.csv at its end and keeps the rows of files
 the time at which the conversion of its series began. The catalogue step writes access_denied.csv first and
 catalog_series.csv last, and leaves the tables of an earlier run in place until then. A file that is no JSON cannot be
 opened (exit code 1), one with an empty list holds no image series, and one with a file <name>.fake.nopixels beside it
-has no pixel files, one with <name>.fake.thumbnail is taken for a thumbnail (all three: exit code 0)."""
+has no pixel files, one with <name>.fake.thumbnail is taken for a thumbnail (all three: exit code 0).
+
+As in ImProc 1.4.0 (tests/test_improc_140.py), behave can also be "LONG" (a path of its outputs is too long: held back by the
+catalogue, and a run that selects it fails), "ERROR_RECORD" (the conversion ends with an error, and there is a record that
+says so) and "WARNED" (converted, with a warning of the second decoder in the record and in the log); a file that ends in
+zeros or was not closed is refused when convert.on_suspect_source is "refuse"; and the configuration key fake_warnings holds
+the lines that the convert step gives as "WARNING convert: ..."."""
 import argparse
 import csv
 import datetime as dt
@@ -155,8 +161,8 @@ def catalog(cfg, work):
                 session = os.path.join(cfg["output_root"], os.path.splitext(name)[0])
                 for i, series in enumerate(listed):
                     base = f"{os.path.splitext(name)[0]}_{series['name']}"
-                    action = {"DUPLICATE": "skip:duplicate-series", "NODATE": undated}.get(series.get("behave"),
-                                                                                           "convert")
+                    action = {"DUPLICATE": "skip:duplicate-series", "NODATE": undated,
+                              "LONG": "hold:PATH_TOO_LONG"}.get(series.get("behave"), "convert")
                     rows.append({"action": action, "path": path, "name": series["name"], "rel": os.path.relpath(path, src), "series": i,
                                  "out_base": base, "out_folder": os.path.join(session, "ome"),
                                  "out_tif": os.path.join(session, "ome", base + ".ome.tif")})
@@ -216,19 +222,26 @@ def not_accepted(row):
 
 def convert(cfg, work, args):
     with open(os.path.join(work, "catalog_series.csv"), encoding="utf8", newline="") as fh:
-        rows = [r for r in csv.DictReader(fh) if r["action"] == "convert"]
+        rows = [r for r in csv.DictReader(fh) if r["action"] in ("convert", "hold:PATH_TOO_LONG")]
     if args.match:
         rows = [r for r in rows if args.match in r["path"]]
     if args.match_base:
         rows = [r for r in rows if args.match_base in r["out_base"]]
+    held = [r for r in rows if r["action"] != "convert"]
+    rows = [r for r in rows if r["action"] == "convert"]
+    if held:
+        log(work, f"NOT CONVERTED: {len(held)} series would write output paths longer than 250 characters (Windows allows "
+                  "260) and are held (path_too_long.csv); shorten output_root by 12 characters")
     if args.limit:
         rows = rows[:args.limit]
     if not rows:
         log(work, "convert: nothing selected")
+        log(work, "exit code 1: failed or not verified: " + (f"path_too_long {len(held)}, " if held else "") + "selected 1")
         return 1
     failed = 0
     checks = {path: source_check(path) for path in sorted({r["path"] for r in rows})}
     refuse = (cfg.get("convert") or {}).get("on_incomplete_source", "refuse") != "convert"
+    suspect = (cfg.get("convert") or {}).get("on_suspect_source") == "refuse"
     for path, check in checks.items():
         n = sum(r["path"] == path for r in rows)
         if check["outcome"] == "incomplete" and refuse:
@@ -239,6 +252,8 @@ def convert(cfg, work, args):
         elif check["warning"]:
             log(work, f"WARNING {path}: {check['warning']}. Compare the file with the one that the microscope "
                       "saved")
+            if suspect:
+                log(work, f"ERROR {path}: the source file may be incomplete: {check['warning']}. {n} series not converted")
     look, begun = {}, set()
     for row in rows:
         if row["path"] not in begun:
@@ -252,7 +267,7 @@ def convert(cfg, work, args):
         if os.path.isfile(record):
             with open(record, encoding="utf8") as fh:
                 done = json.load(fh)["status"] == "ok"
-        refused = check["outcome"] == "incomplete" and refuse
+        refused = check["outcome"] == "incomplete" and refuse or bool(check["warning"]) and suspect
         if refused and done:            # counted as failed; the output of another state of the file and its record stay
             failed += 1
             continue
@@ -260,15 +275,18 @@ def convert(cfg, work, args):
             log(work, f"skip {row['out_base']}: verified before")
             continue
         behave, converted_utc = behaviour(row), now()
-        if behave in ("CHANGED", "NODATE"):
+        warned = {"warning": "8 of the 24 blocks of the image are not stored in the file"} if behave == "WARNED" else {}
+        if behave in ("CHANGED", "NODATE", "WARNED"):
             behave = None
         time.sleep(float(cfg.get("fake_sleep", 0)))
         gate(cfg, f"series_{row['series']}")
         os.makedirs(row["out_folder"], exist_ok=True)
         os.makedirs(os.path.dirname(record), exist_ok=True)
         if refused:
-            write_json(record, {"status": "REFUSED_INCOMPLETE_SOURCE",
-                                "reason": f"the source file is incomplete: {check['reason']}", "failed_utc": now(),
+            sure = check["outcome"] == "incomplete"
+            write_json(record, {"status": "REFUSED_INCOMPLETE_SOURCE" if sure else "REFUSED_SUSPECT_SOURCE",
+                                "reason": f"the source file {'is' if sure else 'may be'} incomplete: {check['reason']}",
+                                "failed_utc": now(),
                                 "source": row["path"], "source_series": int(row["series"]), "source_check": check})
             failed += 1
             continue
@@ -290,6 +308,13 @@ def convert(cfg, work, args):
             log(work, f"ERROR {row['out_base']}: OSError(28, 'No space left on device')")
             failed += 1
             continue
+        if behave == "ERROR_RECORD":
+            write_json(record, {"status": "FAILED_NOT_CONVERTED", "failed_utc": now(), "source": row["path"],
+                                "source_series": int(row["series"]), "error": "stand-in error",
+                                "reason": "the conversion ended with an error (writing): stand-in error"})
+            log(work, f"ERROR {row['out_base']}: stand-in error")
+            failed += 1
+            continue
         if behave == "CRASH":
             log(work, f"crash at {row['out_base']}")
             os._exit(7)
@@ -304,7 +329,7 @@ def convert(cfg, work, args):
             os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out, "wb") as fh:
             fh.write(data)
-        rec = {"status": behave or "ok", "converted_utc": converted_utc, "source": row["path"],
+        rec = {"status": behave or "ok", "verification": {"second_decoder": warned}, "converted_utc": converted_utc, "source": row["path"],
                "source_series": int(row["series"]), "output": out, "source_check": check,
                "plane_zct": [[0, 0, 0], [1, 0, 0]], "plane_sha256": [hashlib.sha256(data).hexdigest()] * 2}
         if not behave and check["outcome"] != "complete":
@@ -320,14 +345,20 @@ def convert(cfg, work, args):
         listed[os.path.relpath(out, session).replace(os.sep, "/")] = hashlib.sha256(data).hexdigest()
         write_json(manifest, {"files": listed})
         log(work, f"{row['out_base']}: {rec['status']}")
+        if warned:
+            log(work, f"WARNING {row['out_folder']}/{row['out_base']}: {warned['warning']}")
     write_source_checks(work, rows, checks)
+    for text in cfg.get("fake_warnings") or ():
+        log(work, f"WARNING convert: {text}")
     for outcome, n in look.items():
         log(work, f"convert: LOOK AT {n} series of {sum(c['outcome'] == outcome for c in checks.values())} source "
                   f"file(s) with the check '{outcome}': the last planes can be missing although the status is ok "
                   "(source_checks.csv; column source_check of conversion_log.csv)")
-    if failed:
-        log(work, f"exit code 1: failed or not verified: convert {failed}")
-    return 1 if failed else 0
+    failures = {"path_too_long": len(held), "convert": failed}
+    if any(failures.values()):
+        log(work, f"exit code 1: failed or not verified: {', '.join(f'{k} {v}' for k, v in failures.items() if v)}; see "
+                  "run.log and the step tables in <work_dir>/reports")
+    return 1 if any(failures.values()) else 0
 
 
 def report(work):

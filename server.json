@@ -33,7 +33,7 @@
       "environmentVariables": [
         {
           "name": "IMPROC_MCP_PYTHON",
-          "description": "Full path of the Python in the conda environment that has ImProc 1.3.1, Java and Bio-Formats. Make that environment first (see the website). Without it nothing can be converted.",
+          "description": "Full path of the Python in the conda environment that has ImProc 1.3.1 or 1.4.0, Java and Bio-Formats. Make that environment first (see the website). Without it nothing can be converted.",
           "isRequired": true,
           "format": "filepath",
           "placeholder": "C:\\miniforge3\\envs\\lmproc\\python.exe"

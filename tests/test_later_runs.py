@@ -54,7 +54,11 @@ def test_what_is_said_of_a_job_does_not_change_with_later_runs(site):
     good = site.api.convert(site.config, wait_seconds=WAIT)
     assert good["plain_success"] is True
     old = site.api.job_status(marked["job_id"])
-    assert old["ok"] is True and old["plain_success"] is None                       # not known any more, not true
+    assert old["ok"] is True and old["plain_success"] is False                      # its own lines hold the warning
+    assert site.api.job_status(good["job_id"])["plain_success"] is True
+    third = site.api.convert(site.config, wait_seconds=WAIT)
+    assert third["plain_success"] is True
+    assert site.api.job_status(good["job_id"])["plain_success"] is None             # not known any more, not true
     assert old["later_run"]["job_id"] == good["job_id"] and "_superseded" in old["later_run"]["note"]
 
     site.source("b", ["s1"], check="incomplete")
@@ -222,7 +226,12 @@ def test_a_run_whose_tables_are_gone_is_not_called_a_plain_success(site):
     assert run["ok"] and run["plain_success"] is False
     os.remove(os.path.join(site.work, "catalog_series.csv"))
     late = site.api.job_status(run["job_id"])
-    assert late["ok"] is True and late["plain_success"] is None and "unknown" in late["series"]
+    assert late["ok"] is True and late["plain_success"] is False and "unknown" in late["series"]
+    site.source("a", ["s1"])
+    good = site.api.convert(site.config, wait_seconds=WAIT)
+    os.remove(os.path.join(site.work, "catalog_series.csv"))
+    late = site.api.job_status(good["job_id"])
+    assert good["ok"] and late["plain_success"] is None and "unknown" in late["series"]
 
 
 def test_a_refused_file_is_named_after_a_run_that_was_stopped(site):

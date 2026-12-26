@@ -1,0 +1,276 @@
+"""
+What ImProc 1.4.0 does otherwise than 1.3.1, against the stand-in: warnings about the images of an earlier version that
+its exit code does not count, new statuses, output paths that are too long, and the new lines of its checks. Most of these
+answers are the same with 1.3.1, where the case can occur there; the stand-in is asked for the version only where it matters.
+"""
+import json
+import os
+import shutil
+
+import pytest
+
+from improc_mcp import IMPROC_VERSIONS, api, records
+from improc_mcp.server import INSTRUCTIONS
+
+WAIT = 50
+
+
+def out_file(site, name, series="s1"):
+    return os.path.join(site.out, name, "ome", f"{name}_{series}.ome.tif")
+
+
+def record_file(site, name, series="s1"):
+    return os.path.join(site.out, name, "meta", f"{name}_{series}.conversion.json")
+
+
+# ---------------------------------------------------------------- versions
+@pytest.mark.parametrize("version, ok", [("1.3.1", True), ("1.4.0", True), ("1.3.0", False), ("1.5.0", False)])
+def test_the_versions_this_server_is_for(site, monkeypatch, version, ok):
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", version)
+    env = site.api.environment()
+    assert env["improc_version"] == version and env["ok"] is ok
+    assert env["improc_versions_expected"] == list(IMPROC_VERSIONS)
+    assert ok or f"ImProc {version} is installed" in env["problems"][0] and "1.3.1 and 1.4.0" in env["problems"][0]
+    assert all(known in INSTRUCTIONS for known in IMPROC_VERSIONS)
+
+
+# ---------------------------------------------------------------- warnings that the exit code does not count
+def test_a_run_with_a_warning_is_no_plain_success(site):
+    site.source("a", ["s1"])
+    names = ", ".join(f"2026/scan_{i:04d}" for i in range(400))
+    wrong = f"400 .czi image(s) hold one tile only of a mosaic: {names}. Do not use them. What to do: UPGRADING.md, entry 74"
+    site.configure(fake_warnings=["2 .lif file(s) were converted by an earlier version", wrong])
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 0 and run["ok"] is True and run["series"]["verified_ok"] == 1
+    assert run["plain_success"] is False and "ImProc gave 2 warning(s)" in run["exit_code_meaning"]
+    assert run["warnings"]["lines_total"] == 2
+    old, tiles = run["warnings"]["lines"]
+    assert old == "WARNING convert: 2 .lif file(s) were converted by an earlier version"
+    # a long line loses the names in its middle, never what it says to do
+    assert tiles.startswith("WARNING convert: 400 .czi") and tiles.endswith("Do not use them. What to do: UPGRADING.md, entry 74")
+    assert len(tiles) < 1600 < len(wrong)
+
+    # the lines are of this job: they are still known when another one has replaced its records
+    with open(site.config, "a", encoding="utf8") as fh:
+        fh.write("fake_warnings: []\n")
+    later = site.api.convert(site.config, wait_seconds=WAIT)
+    assert later["plain_success"] is True and "warnings" not in later
+    asked = site.api.job_status(run["job_id"])
+    assert asked["later_run"]["job_id"] == later["job_id"]
+    assert asked["plain_success"] is False and asked["warnings"] == run["warnings"]
+
+
+def test_a_warning_about_the_java_heap_that_did_not_come_true(site):
+    site.source("a", ["s1"])
+    site.configure(fake_warnings=["the OME-XML of this file has 9 characters. " + api.HEAP_MAY_FAIL + ". The conversion goes on."])
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["warnings"]["lines_total"] == 1 and run["plain_success"] is True
+    assert "NOT A PLAIN SUCCESS" not in run["exit_code_meaning"]
+
+
+def test_marked_files_are_explained_once(site):
+    site.source("a", ["s1"], check="ends in zeros")
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["warnings"]["lines_total"] == 1 and run["exit_code_meaning"].count("NOT A PLAIN SUCCESS") == 1
+    assert "source_check.to_look_at" in run["exit_code_meaning"]
+
+
+def test_what_counts_as_a_warning_line():
+    for line in ("WARNING convert: 2 .lif file(s) were", "[2026-12-26 00:30:01] WARNING convert: 2 .lif",
+                 "[2026-12-26 00:30:01] [file 1/3] WARNING /data/a.ims: not compared", "improc: WARNING: x.png was changed by",
+                 "[2026-12-26 00:30:01] combine: 3 figures. WARNING: the combined PDF of an earlier run could not be moved"):
+        assert api.WARNS.match(line), line
+    for line in ("[2026-12-26 00:30:01] OK   2026/WARNING_sign_01  1->1 MB", "convert: 3 of /data/WARNING/x.lif",
+                 "[2026-12-26 00:30:01] note a/b: no WARNING was given"):
+        assert not api.WARNS.match(line), line
+
+
+def test_a_warning_in_the_record_is_seen_after_later_runs(site):
+    site.source("a", [("s1", "WARNED"), "s2"])
+    site.configure()
+    first = site.api.convert(site.config, wait_seconds=WAIT)
+    again = site.api.convert(site.config, wait_seconds=WAIT)                 # skips the series: no WARNING line of its own
+    assert first["warnings"]["lines_total"] == 1 and "warnings" not in again
+    for run in (first, again):
+        assert run["ok"] and run["plain_success"] is False and run["series"]["verified_ok"] == 2
+        warned = run["source_check"]["converted_with_a_warning"]
+        assert [e["out_base"] for e in warned["series_ok"]] == ["a_s1"] and warned["series_ok_total"] == 1
+        assert "8 of the 24 blocks" in warned["series_ok"][0]["record_warning"]
+        assert run["exit_code_meaning"].count("NOT A PLAIN SUCCESS") == 1
+    entry = site.api.read_records(site.config, "series_status")["series"][0]
+    assert entry["verified"] is True and "8 of the 24 blocks" in entry["record_warning"]
+
+
+def test_a_console_that_cannot_be_read_leaves_the_success_open(site, monkeypatch):
+    site.source("a", ["s1"])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["plain_success"] is True
+
+    def refused(*_):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(site.api.jobs, "console_lines", refused)
+    asked = site.api.job_status(run["job_id"])
+    assert asked["ok"] is True and asked["plain_success"] is None
+
+
+# ---------------------------------------------------------------- statuses
+def test_an_ome_tiff_that_is_gone_is_not_called_verified(site):
+    site.source("a", ["s1", "s2"])
+    site.configure()
+    site.api.convert(site.config, wait_seconds=WAIT)
+    os.remove(out_file(site, "a"))
+    listed = site.api.read_records(site.config, "series_status")
+    assert listed["by_status"] == {"OUTPUT_MISSING": 1, "ok": 1} and listed["verified_ok"] == 1
+    lost = listed["series"][0]
+    assert lost["verified"] is False and "Put the file back" in lost["meaning"] and lost["ome_tiff"] == out_file(site, "a")
+
+    # ImProc 1.3.1 ends such a run with exit code 0
+    run = site.api.convert(site.config, steps="report", wait_seconds=WAIT)
+    assert run["exit_code"] == 0 and run["plain_success"] is False and "OUTPUT MISSING: of 1 series" in run["exit_code_meaning"]
+    assert run["series"]["failed_records_total"] == 1 and run["series"]["failed_records"][0]["status"] == "OUTPUT_MISSING"
+
+
+def test_a_file_that_is_replaced_at_this_moment_is_not_missing(site, monkeypatch):
+    site.source("a", ["s1"])
+    site.configure()
+    site.api.convert(site.config, wait_seconds=WAIT)
+    path, wait = out_file(site, "a"), records.time.sleep
+    shutil.move(path, path + ".new")
+
+    def meanwhile(seconds):
+        if os.path.exists(path + ".new"):
+            shutil.move(path + ".new", path)
+        wait(min(seconds, 0.01))
+    monkeypatch.setattr(records.time, "sleep", meanwhile)
+    assert site.api.read_records(site.config, "series_status")["by_status"] == {"ok": 1}
+
+    # the record is moved aside too: not converted at this moment
+    shutil.move(path, path + ".old")
+    record = record_file(site, "a")
+    monkeypatch.setattr(records.time, "sleep", lambda _: os.path.exists(record) and os.remove(record))
+    assert site.api.read_records(site.config, "series_status")["by_status"] == {"NO_RECORD": 1}
+
+
+def test_only_what_is_known_to_be_gone_is_called_missing(site, monkeypatch):
+    path = os.path.join(site.root, "a.ome.tif")
+    assert records.gone(path, site.api.roots) is True
+    assert records.gone(os.path.join(site.outside, "a.ome.tif"), site.api.roots) is False
+    assert records.gone("a.ome.tif", site.api.roots) is records.gone(None, site.api.roots) is False
+    monkeypatch.setattr(records.os, "stat", lambda _: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    assert records.gone(path, site.api.roots) is False
+
+
+def test_an_error_with_a_record_is_not_told_as_an_earlier_output(site):
+    site.source("a", [("s1", "ERROR_RECORD"), "s2"])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 1 and run["series"]["by_status"] == {"FAILED_NOT_CONVERTED": 1, "ok": 1}
+    assert "ImProc says: exit code 1: failed or not verified: convert 1; see run.log" in run["exit_code_meaning"]
+    failed = run["series"]["failed_records"][0]
+    assert failed["error"] == "stand-in error" and "output_moved_to" not in failed
+    assert "its conversion ended with an error (see error), or ImProc no longer accepts" in failed["meaning"]
+
+
+def test_the_record_of_another_file_says_nothing_of_this_one(site):
+    """Another source file has the name of the output now: what went wrong with the first one is not its failure."""
+    site.source("a", ["s1"], check="incomplete")
+    site.configure()
+    assert site.api.convert(site.config, wait_seconds=WAIT)["series"]["by_status"] == {"REFUSED_INCOMPLETE_SOURCE": 1}
+    with open(record_file(site, "a"), encoding="utf8") as fh:
+        record = json.load(fh)
+    record["source"] = os.path.join(site.data, "another.fake")
+    with open(record_file(site, "a"), "w", encoding="utf8") as fh:
+        json.dump(record, fh)
+    os.remove(os.path.join(site.work, "source_checks.csv"))
+    listed = site.api.read_records(site.config, "series_status")
+    entry = listed["series"][0]
+    assert entry["status"] == "RECORD_OF_ANOTHER_SOURCE" and entry["record_source"] == record["source"]
+    assert "reason" not in entry and "source_check" not in entry and "source_check" not in listed
+
+
+@pytest.mark.parametrize("source", ["D:\\Microscope\\2026\\a.lif", "D:/Microscope/2026/a.lif", "/mnt/copy/2026/a.lif"])
+def test_a_record_that_was_written_on_windows(source):
+    row = {"rel": "2026/a.lif", "path": "/data/2026/a.lif", "series": "0"}
+    assert records.of_this_series({"source": source, "source_series": 0}, row)
+    assert records.of_this_series({"source": source, "source_series": 0}, {**row, "rel": "2026\\a.lif"})
+    assert not records.of_this_series({"source": source, "source_series": 0}, {**row, "rel": "2026/b.lif"})
+    assert not records.of_this_series({"source": source.replace("a.lif", "xa.lif"), "source_series": 0}, {**row, "rel": "a.lif"})
+
+
+# ---------------------------------------------------------------- settings and limits
+def test_a_suspect_file_that_the_configuration_refuses(site):
+    site.source("a", ["s1", "s2"], check="ends in zeros")
+    site.source("b", ["s1"])
+    site.configure(convert={"on_suspect_source": "refuse"})
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 1 and run["series"]["by_status"] == {"REFUSED_SUSPECT_SOURCE": 2, "ok": 1}
+    assert run["series"]["refused_source_suspect"] == 2
+    check = run["source_check"]
+    assert list(check) == ["refused_suspect"] and check["refused_suspect"]["series_refused"] == 2       # no "status ok"
+    assert [os.path.basename(p) for p in check["refused_suspect"]["source_files"]] == ["a.fake"]
+    assert "SOURCE REFUSED" in run["exit_code_meaning"] and "NOT A PLAIN SUCCESS" not in run["exit_code_meaning"]
+    good = site.api.convert(site.config, match="b.fake", wait_seconds=WAIT)
+    assert good["exit_code"] == 0 and good["plain_success"] is False and "status ok, but" not in good["exit_code_meaning"]
+
+
+def test_series_with_too_long_paths(site):
+    site.source("a", [("s1", "LONG"), "s2"])
+    site.source("b", ["s1"])
+    site.configure()
+    for steps in ("catalog,convert", "convert"):                                         # the second reads the table only
+        run = site.api.convert(site.config, steps=steps, wait_seconds=WAIT)
+        assert run["exit_code"] == 1 and run["series"]["to_convert"] == run["series"]["verified_ok"] == 2
+        held = run["series_with_too_long_paths"]
+        assert held["series_total"] == 1 and held["series"][0]["name"].endswith("a_s1") and "NOT converted" in held["meaning"]
+        text = run["exit_code_meaning"]
+        assert "OUTPUT PATHS TOO LONG: 1 series" in text and "path_too_long 1" in text and "does not say" not in text
+        assert "hold:PATH_TOO_LONG" not in json.dumps(run.get("series_left_out", {}))
+    other = site.api.convert(site.config, steps="convert", match="b.fake", wait_seconds=WAIT)
+    assert other["exit_code"] == 0 and other["plain_success"] is False
+    assert "which the exit code does not say: 1 series with too long output paths" in other["exit_code_meaning"]
+    assert site.api.read_records(site.config)["series_with_too_long_paths"]["series_total"] == 1
+
+
+def test_the_reason_of_a_refused_file_keeps_its_end(site):
+    site.source("a", ["s1"])
+    site.configure()
+    site.api.catalog(site.config, wait_seconds=WAIT)
+    table = os.path.join(site.work, "catalog_files.csv")
+    with open(table, "a", encoding="utf8") as fh:
+        fh.write(f"x.czi,,unreadable,{'the names of the files ' * 25}. Give the files names without brackets,\n")
+    found = site.api.read_records(site.config)["unreadable_source_files"]
+    assert found["source_files"][0]["reason"].endswith("Give the files names without brackets")
+    assert found["meaning"].index("It says what to do") < found["meaning"].index("improc_check_sources")
+
+
+# ---------------------------------------------------------------- the checks
+def test_a_check_that_could_not_write_its_manifest_is_a_result(site):
+    site.source("a", ["s1"])
+    site.configure()
+    site.api.convert(site.config, wait_seconds=WAIT)
+    assert site.api.qa(site.config, wait_seconds=WAIT)["exit_code"] == 0
+    open(os.path.join(site.work, "_superseded"), "w").close()
+    run = site.api.qa(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 1 and "only the manifest of this check could not be written" in run["exit_code_meaning"]
+    assert "not a result" not in run["exit_code_meaning"]
+
+
+def test_a_folder_in_which_a_run_was_stopped(site):
+    site.source("a", ["s1"])
+    site.configure()
+    site.api.convert(site.config, wait_seconds=WAIT)
+    whole = site.api.verify_output(site.out, wait_seconds=WAIT)
+    assert whole["exit_code"] == 0 and "console_notes" not in whole
+    open(os.path.join(site.out, "a", "stopped.fake"), "w").close()
+    with open(out_file(site, "a"), "ab") as fh:
+        fh.write(b"made again")
+    run = site.api.verify_output(site.out, wait_seconds=WAIT)
+    assert run["exit_code"] == 1 and "was stopped, or goes on" in run["console_notes"][0]
+    assert "that is no damage. Run the same steps to their end" in run["exit_code_meaning"]
+
+
+def test_a_run_that_was_stopped_from_outside():
+    assert "stopped from outside" in api.meaning("convert", 130) and "failed" in api.meaning("convert", 130)
+    assert "not an exit code that ImProc documents" in api.meaning("convert", 77)

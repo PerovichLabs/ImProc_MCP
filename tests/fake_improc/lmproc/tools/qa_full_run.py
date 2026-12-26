@@ -28,8 +28,11 @@ def main():
                     bad += json.load(fh2)["status"] != "ok"
             except OSError:
                 bad += 1
-    print(f"qa_full_run: {bad} series not converted")
-    return 1 if bad else 0
+    # as ImProc: a summary, a line of its own only for what is not good, and (1.4.0) exit code 1 without its manifest
+    print(json.dumps({"scope": {"match": args.match}, "series_not_ok": bad}))
+    if bad:
+        print(f"qa_full_run: {bad} series NOT ok (conversion or analysis)", file=sys.stderr)
+    return 1 if bad or os.path.isfile(os.path.join(work, "_superseded")) else 0
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ from mcp import ClientSession, StdioServerParameters, stdio_client
 SERVER = os.environ.get("IMPROC_MCP_REAL_SERVER")
 pytestmark = pytest.mark.skipif(not SERVER, reason="IMPROC_MCP_REAL_SERVER is not set: no real ImProc to test with")
 
-IMPROC_VERSION = "1.3.1"
+IMPROC_VERSIONS = ("1.3.1", "1.4.0")         # one of them must be installed
 # The commit of the ImProc clone under test (the workflow sets it from the clone at the tag); the records must
 # then name it. Without it the records may name any commit, or none (ImProc installed from a wheel: "git None"),
 # and run.log must name the same. With the value "none" (the workflow's wheel install) they must name none.
@@ -128,7 +128,7 @@ def test_environment(real):
 
     env = real.talk(work)
     print(show(env))
-    assert env["improc_version"] == IMPROC_VERSION and env["java_and_bioformats_present"] is True
+    assert env["improc_version"] in IMPROC_VERSIONS and env["java_and_bioformats_present"] is True
     assert env["ok"] is True and env["problems"] == []
     assert env["roots"] == [real.root]
     # the server was started by its path: ImProc's Python is the one of that environment
@@ -248,7 +248,7 @@ def test_read_records(real):
         name = commit.removesuffix("-dirty")
         assert len(name) >= 7 and set(name) <= set("0123456789abcdef"), f"the record names commit {commit!r}"
     log = "\n".join(read["run_log"]["last_lines"])
-    assert f"lmproc {IMPROC_VERSION} git {commit}" in log
+    assert f"lmproc {content['versions']['lmproc']} git {commit}" in log
 
 
 def test_verify_output(real):
