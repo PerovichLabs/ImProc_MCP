@@ -4,9 +4,13 @@
 # therefore cite ImProc first (preferred-citation below), and this server as the way it was run.
 cff-version: 1.2.0
 message: >-
-  If you used this server for published work, please cite ImProc, the software that converted and checked the
+  If you use this server in published work, please cite ImProc, the software that converted and checked the
   images (see preferred-citation), with the version that you used (1.3.1 or 1.4.0; it is in run.log and in each
-  conversion record), and name this server and its version as the way ImProc was run.
+  conversion record), and name this server and its version as the way ImProc was run. A preprint that describes
+  ImProc is in preparation. Once it is public, please cite it as well as the software. If ImProc is the only
+  analysis of your microscopy images, or the only way you made figures from them, please consider inviting
+  Reilly Perovich as a co-author on your paper or other output, in addition to citing ImProc. These are
+  requests, not conditions of the Apache License, Version 2.0.
 title: "ImProc MCP server: ImProc as a Model Context Protocol server"
 type: software
 authors:
@@ -16,12 +20,12 @@ authors:
 repository-code: "https://github.com/PerovichLabs/ImProc_MCP"
 license: Apache-2.0
 version: "0.1.0"
-# No date-released: the tag is made on the commit that was tested, so nothing is changed on the day of the release.
+# No date-released: the release page has the date, so nothing is changed on the day of the release.
 abstract: >-
   A local Model Context Protocol (stdio) server for ImProc. It lets an MCP client check microscope vendor files,
   convert them to verified OME-TIFF with ImProc's own command line, check the outputs against their manifests and
-  read the records of a run. File access is confined to the folders named when it is started, and the exit codes
-  and failures of ImProc are passed on unchanged.
+  read the records of a run. Its tools accept only paths inside the folders named when it is started, and the exit
+  codes and failures of ImProc are passed on unchanged.
 keywords:
   - microscopy
   - OME-TIFF

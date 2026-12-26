@@ -11,8 +11,9 @@ In every example, replace two things:
 | the program | `C:\miniforge3\envs\lmproc\Scripts\improc-mcp.exe` | `/path/to/conda/envs/lmproc/bin/improc-mcp` |
 | the folder it may use | `D:\microscopy` | `/path/to/microscopy` |
 
-For more folders, repeat `--root` with each one. Name the folders you need and no more: everything in them can be read
-through the server ([SECURITY.md](../SECURITY.md)). In JSON, every backslash is written twice.
+For more folders, repeat `--root` with each one. Every folder must exist. The results need a folder that does not lie inside
+the folder with the source images: name a second one for them, or give images and results a subfolder each in one folder.
+Name the folders you need and no more: everything in them can be read through the server ([SECURITY.md](../SECURITY.md)). In JSON, every backslash is written twice.
 
 Then ask the client: **"Call improc_environment and tell me whether anything is missing."** The answer must hold
 `"ok": true`.
@@ -64,8 +65,9 @@ Source: [modelcontextprotocol.io](https://modelcontextprotocol.io/docs/develop/c
 claude mcp add --scope user improc -- C:\miniforge3\envs\lmproc\Scripts\improc-mcp.exe --root D:\microscopy
 ```
 
-The `--` is needed: it separates the options of Claude Code from the command of the server. The same line works in
-PowerShell and in the Command Prompt. `--scope user` makes the server available in all your projects.
+The `--` is needed: it separates the options of Claude Code from the command of the server. In the Command Prompt the line
+works as it is. In PowerShell write `'--'`, with the quotes: when Claude Code was installed with npm, PowerShell removes a bare
+`--`, and the line ends with `unknown option '--root'`. `--scope user` makes the server available in all your projects.
 
 Check it with `/mcp` inside Claude Code, or with `claude mcp list`. Remove it with `claude mcp remove improc`.
 
@@ -113,6 +115,8 @@ Copilot CLI writes it for you:
 ```bat
 copilot mcp add improc -- C:\miniforge3\envs\lmproc\Scripts\improc-mcp.exe --root D:\microscopy
 ```
+
+In PowerShell write `'--'` here too, with the quotes.
 
 In VS Code you can also select the Copilot harness in a chat, run **Chat: Open Customizations** from the Command Palette
 and choose **MCP Servers**, **Add Server**. The file `.vscode/mcp.json` and the command `code --add-mcp` belong to an older
