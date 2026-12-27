@@ -7,7 +7,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for
 vendor files, convert them to verified OME-TIFF, check the outputs and read the records of a run.
 
 The server does not convert anything itself. It runs ImProc's documented command line in a subprocess
-(`python -m lmproc ...`, `python -m improc verify ...`), so the outputs and records are exactly those of ImProc.
+(`python -m lmproc ...`, `python -m improc verify ...`), so the outputs and records are exactly those of the ImProc version you use.
 What the server reports comes from ImProc's exit code and from the records ImProc wrote:
 
 - `ok` is true only when ImProc ended with exit code 0. The exit code is always returned as it was.
