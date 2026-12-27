@@ -1,8 +1,8 @@
 # ImProc MCP server 0.1.0: what it holds and what was tested
 
 This file was written before the release. The last changes to the server's code
-are those under "After bf016418" below, for ImProc 1.4.1. The page of the release
-says what was run with them.
+are those under "After bf016418" below, for ImProc 1.4.1. Point 10 under
+"Tested" and the page of the release say what was run with them.
 
 ## What it is
 
@@ -27,10 +27,10 @@ example PALM images in Zeiss `.czi` files, with wrong pixels, for example
 some tile scans in Leica `.lif` files, or with a wrong time and sometimes a wrong
 date, as Zeiss `.lsm` images (the `KNOWN_ISSUES.md` of ImProc 1.4.1
 names the cases). The server was made and tested with ImProc 1.3.1 and 1.4.0
-first; it still runs them, and names the fault each time. None of the numbered
-points under "Tested" ran with 1.4.1: points 2 to 9 name the version they ran
-with, and point 1 used a stand-in for ImProc. What ran with 1.4.1 is at the end
-of "After bf016418". What was run on a
+first; it still runs them, and names the fault each time. Of the numbered
+points under "Tested" only point 10 ran with 1.4.1: points 2 to 9 name the
+version they ran with, and point 1 used a stand-in for ImProc. What else ran
+with 1.4.1 is at the end of "After bf016418". What was run on a
 workstation with the code of 1.4.0 before its release (points 7 and 8 below) ran
 at commit `339616646e11aeae1f7e556bdfe558eeced92dc4` of ImProc or at one with
 the same files, which still calls itself 1.3.1; continuous integration runs at
@@ -54,13 +54,13 @@ does not provide them.
 ## Tested
 
 Points 1 and 2 ran on hosted continuous integration runners, Linux and
-Windows; points 3 to 9 on Windows workstations.
+Windows; points 3 to 10 on Windows workstations.
 
 The code for ImProc 1.3.0 was tested at commit
 `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`
-(point 4). Every later change to the code is listed here. All but those
-under "After bf016418" were tested up to commit
-`bf016418c8342fa189e8df69df83e9005dcdfe8a617679826887f3a5682e0de3` (point 9).
+(point 4). Every later change to the code is listed here. The last ones, under
+"After bf016418", were tested at commit
+`0590e0e974a2ed0c6bde2926886d34581b42208d9ca11be9fba9e29b2544f86a` (point 10).
 
 Changes to the server's code after `ba0cb7fa`, for ImProc 1.3.1, under
 "After 2e3d7437" for ImProc 1.4.0 too, and under "After bf016418" for ImProc
@@ -177,6 +177,12 @@ After bf016418, the state that point 9 tested:
   hold the lines of ImProc that limit their result, under `warnings`.
 - An incomplete source file is explained as cut short or without a file that
   belongs to it: ImProc 1.4.1 refuses both.
+- ImProc 1.4.1 also refuses a whole `.vsi` file without `.ets` files that holds
+  several pictures, because Bio-Formats would not give them as they are. It has
+  the same status and other words; the answers say that a new copy does not help
+  then, and to do what the reason says.
+- When the console of a run that crashed names the library `jxrjava`, the answer
+  points to known issue 257 of ImProc 1.4.1 (damaged `.czi` files with JPEG XR).
 - A record that ImProc writes in the first second of a job counts for that job.
 - `NOTICE` is in the package and in the Claude Desktop extension.
 - ImProc 1.4.1 checks every file of a `.czi` recording that was divided into
@@ -593,6 +599,27 @@ Tests
      from PyPI.
    Claude Desktop was not used again at this commit.
 
+10. The same workstation, at commit
+    `0590e0e974a2ed0c6bde2926886d34581b42208d9ca11be9fba9e29b2544f86a`, with
+    ImProc 1.4.1 from PyPI. No environment was activated, and every step passed:
+    - `improc_environment` named ImProc 1.4.1 and no problems;
+    - asked again about the finished run of point 9, the server gave the same
+      values, and now said that ImProc 1.4.0 made them, an earlier version that
+      converts some images wrongly;
+    - in the output folder of point 9, `render` alone was refused by ImProc
+      1.4.1 (exit code 1), because 1.4.0 had written the catalogue, and the answer
+      said so. A run of `catalog,convert,render,analyse,report` then ended with
+      exit code 0: ImProc converted one of the 7 series again (a Zeiss `.lsm` file,
+      to which 1.4.0 had given a wrong time), kept six, and confirmed the pixel
+      size of all 7 by a second reading of the file;
+    - the same steps in a new folder ended with exit code 0, 7 of 7 series
+      converted and analysed, and the pixel size of all 7 was confirmed too;
+    - `improc_verify_output` found all 259 listed files unchanged, in both folders;
+    - the 17 tests with the real ImProc passed with 1.4.1, also those that go on
+      with the output of 1.4.0; with 1.3.1, 15 passed and 2 were skipped because
+      they need 1.4.1.
+    Claude Desktop was not used again at this commit.
+
 ### Found by the run with the real ImProc and corrected
 
 - On Windows the first start of a job took about 30 s. The server showed a
@@ -639,8 +666,8 @@ Tests
   them, on more than a few files: the tests use one lifetime file, on Linux
   and Windows. They were run by hand on Linux with one small file and with
   made-up `.czi` files; the steps, without `improc_qa`, also with the 7 series of
-  points 7 to 9 on Linux, and four times with them on a workstation (point 7,
-  with the `PATH` of the activated environment, and points 8 and 9, with nothing
+  points 7 to 10 on Linux, and six times with them on a workstation (point 7,
+  with the `PATH` of the activated environment, and points 8 to 10, with nothing
   activated). The report step ran with the real ImProc
   only in runs made by hand; the tests run it against the stand-in.
 - The conversion of a real `.ims` file, and real `.oif` files at all.

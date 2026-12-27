@@ -2,9 +2,6 @@
 
 <!-- mcp-name: io.github.PerovichLabs/improc-mcp -->
 
-> **Not released yet.** `improc-mcp` is not on PyPI, and the tag `v0.1.0` that links on this page name does not exist yet.
-> Please wait for the first [release](https://github.com/PerovichLabs/ImProc_MCP/releases) before you install the server.
-
 A [Model Context Protocol](https://modelcontextprotocol.io) server for
 [ImProc](https://github.com/reillyperovich/ImProc) 1.4.1. It lets an MCP client catalogue microscope
 vendor files, convert them to verified OME-TIFF, check the outputs and read the records of a run.
@@ -675,8 +672,8 @@ made-up ones on a hosted runner; they do not replace a test on a workstation wit
 
 ### Tested and not tested
 
-The server's code was tested on Windows workstations, the last seven times at the commits below; every step passed at the
-first two, at the fourth, at the sixth and at the seventh. After the seventh the server was made for ImProc 1.4.1: an earlier
+The server's code was tested on Windows workstations, the last eight times at the commits below; every step passed at the
+first two, at the fourth and at the last three. The eighth has the code of this version, which is for ImProc 1.4.1: an earlier
 version is now named as a problem, in `improc_environment`, in the answer about each run and in what is read from its records.
 [RELEASE_NOTES_0.1.0.md](https://github.com/PerovichLabs/ImProc_MCP/blob/v0.1.0/RELEASE_NOTES_0.1.0.md) says what was
 run, and lists every change to the server's code. A version is tagged only after its code has been tested on a
@@ -706,6 +703,10 @@ workstation; the page of the [release](https://github.com/PerovichLabs/ImProc_MC
 - `bf016418c8342fa189e8df69df83e9005dcdfe8a617679826887f3a5682e0de3`, with ImProc 1.4.0 from PyPI and nothing activated: a run of
   `catalog,convert,render,analyse,report` through the MCP Python SDK client ended with exit code 0, and the tests with the real
   ImProc passed with 1.4.0 and with 1.3.1, both from PyPI. Claude Desktop was not used again.
+- `0590e0e974a2ed0c6bde2926886d34581b42208d9ca11be9fba9e29b2544f86a`, with ImProc 1.4.1 from PyPI and nothing activated: the same
+  steps ended with exit code 0 in a new folder and in the folder that ImProc 1.4.0 had made at the seventh commit, the pixel size of
+  all 7 series was confirmed by a second reading of the file, and the tests with the real ImProc passed with 1.4.1 and with 1.3.1,
+  both from PyPI. Claude Desktop was not used again.
 
 What changed between the sixth and the seventh concerns what the answers say: the reasons for `plain_success` false, a source file
 that an earlier run found incomplete, and a run that ImProc refuses in a copied archive. `plain_success` itself changed too: images
@@ -718,7 +719,6 @@ roots were tried with two models; each time the model reported what the server h
 
 Not tested, unless the page of the release says otherwise:
 
-- ImProc 1.4.1 on a workstation;
 - VS Code, Cursor and other desktop clients; Claude Desktop with the configuration file, and on Linux and macOS;
 - a drive letter that was mapped in another logon session than the one the server runs in;
 - a symbolic link that leads out of the root, on Windows (the test is skipped where the user has no right to
@@ -728,8 +728,8 @@ Not tested, unless the page of the release says otherwise:
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
 - macOS;
 - the conversion of a real `.ims` file, and real `.oif` files at all;
-- the steps `render` and `analyse`, beyond one lifetime file on Linux and Windows, four runs of 7 series on a workstation
-  (one started with the `PATH` of the activated environment, three with nothing activated), and the same series, one small file and
+- the steps `render` and `analyse`, beyond one lifetime file on Linux and Windows, six runs of 7 series on a workstation
+  (one started with the `PATH` of the activated environment, five with nothing activated), and the same series, one small file and
   made-up ones on Linux; `improc_qa` after them, beyond the lifetime file, the small file and the made-up ones;
 - a conversion from a configuration that holds paths in the `\\?\` form.
 
