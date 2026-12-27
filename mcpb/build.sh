@@ -29,6 +29,6 @@ cp -R mcpb/. "$stage/"
 rm "$stage/build.sh"
 mkdir -p "$stage/server/improc_mcp" dist
 cp src/improc_mcp/*.py "$stage/server/improc_mcp/"
-cp LICENSE "$stage/"
+cp LICENSE NOTICE "$stage/"
 npx --yes @anthropic-ai/mcpb@2.1.2 pack "$stage" "dist/improc-mcp-$version.mcpb"
 (cd dist && sha256sum "improc-mcp-$version.mcpb")

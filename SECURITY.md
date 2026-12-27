@@ -35,8 +35,8 @@ does not protect you from other programs or from other tools that the same clien
 - While a command runs, a small lock file in `work_dir` (`.improc_mcp_job.lock.tmp`), which is removed at its end.
 - A random installation number, which ImProc makes once and keeps in your user configuration folder. ImProc writes it
   into its records (`python -m improc provenance --reset` makes a new one).
-- Its own job records (command, paths, console text) in `--state-dir`, by default `~/.improc-mcp/jobs`. This folder
-  lies outside the roots. It is never emptied by the server; you can delete the folders of old jobs.
+- Its own job records (command, paths, console text, on Windows also the `PATH` that the command was given) in `--state-dir`,
+  by default `~/.improc-mcp/jobs`. This folder lies outside the roots. It is never emptied by the server; you can delete the folders of old jobs.
 
 ImProc opens source files for reading only, and it refuses an `output_root` that lies inside a source folder. If the
 source files are the only copy, make their folder read-only as well.
@@ -45,8 +45,8 @@ source files are the only copy, make their folder read-only as well.
 
 - ImProc, as `python -m lmproc ...` and `python -m improc ...`, with the Python named by `--python`. For vendor files
   ImProc starts Java with Bio-Formats inside its own process.
-- The same Python with one of a few fixed questions before a run: whether ImProc is there and in which version, whether it
-  knows the time zone; and a small program of this server that watches each command and records its exit code.
+- The same Python with one of a few fixed questions: whether ImProc is there and in which version, whether it knows the time
+  zone, whether its NumPy can calculate; and a small program of this server that watches each command and records its exit code.
 - On Windows, `powershell.exe`, to start a job through Windows Management Instrumentation when the client would
   otherwise end it (see "Jobs" in the README), and `taskkill` to cancel a job.
 - `git`, by ImProc, to write its own commit into the records.

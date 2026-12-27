@@ -13,7 +13,7 @@ from improc_mcp.api import Refused
 WAIT = 50
 
 
-def test_series_without_a_date_are_named_and_no_plain_success(site):
+def test_series_without_a_date_are_named_and_no_plain_success(site, monkeypatch):
     site.source("a", ["s1"])
     site.source("b", [("s1", "NODATE"), ("s2", "NODATE")])
     site.configure()
@@ -25,9 +25,15 @@ def test_series_without_a_date_are_named_and_no_plain_success(site):
     assert held["series"][0]["path"].endswith("b.fake") and "undated.action: convert" in held["meaning"]
     assert "2 series without an acquisition date (see series_without_a_date)" in run["exit_code_meaning"]
     assert site.api.read_records(site.config)["series_without_a_date"]["series_total"] == 2
-    # a run without the catalogue step did not decide this
+    # a run without the catalogue step did not decide this: ImProc 1.4.1 says all the same that they are held
     only = site.api.convert(site.config, steps="convert", wait_seconds=WAIT)
-    assert only["plain_success"] is True and "series_without_a_date" not in only
+    assert only["exit_code"] == 0 and only["plain_success"] is False and "series_without_a_date" not in only
+    assert "NOT A PLAIN SUCCESS: ImProc held back 2 series and did not convert them" in only["exit_code_meaning"]
+    assert only["exit_code_meaning"].count("NOT A PLAIN SUCCESS") == 1
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.0")
+    only = site.api.convert(site.config, steps="convert", wait_seconds=WAIT)
+    assert "ImProc held back" not in only["exit_code_meaning"] and only["improc_version"] == "1.4.0"
+    monkeypatch.delenv("FAKE_IMPROC_VERSION")
 
     # the way out that is given works
     with open(site.config, "a", encoding="utf8") as fh:
@@ -54,13 +60,76 @@ def test_the_kinds_of_header_only_are_told_apart(tmp_path):
         fh.write("path,file_class,reason,converted_copy\n"
                  "photo.lif,header_only,; only cellSens thumbnail readable,\n"
                  "x.vsi,header_only,; only cellSens thumbnail readable,\n"                 # its .ets files hold no image
+                 "z.vsi,header_only,taken in place of x.vsi; only cellSens thumbnail readable,\n"            # a copy of x.vsi
                  "y.vsi,header_only,no .ets pixel folder; only cellSens thumbnail readable,/elsewhere/y.vsi\n")
     found = records.not_taken_in(str(tmp_path))
     # the second one: its .ets files are there, and hold a small colour image or none that can be read
-    assert [f["path"] for f in found["source_files_taken_for_thumbnails"]["source_files"]] == ["photo.lif", "x.vsi"]
+    assert [f["path"] for f in found["source_files_taken_for_thumbnails"]["source_files"]] == ["photo.lif", "x.vsi", "z.vsi"]
     lack = found["source_files_without_pixel_data"]
     assert [f["path"] for f in lack["source_files"]] == ["y.vsi"] and lack["without_a_converted_copy"] == 0
     assert all("happens to have its name" in found[key]["meaning"] for key in found)
+
+
+def test_photos_of_slides_of_which_no_image_is_made(tmp_path):
+    """The scans of such a .czi are converted (file_class raw); ImProc 1.4.1 says it in the column reason."""
+    with open(tmp_path / "catalog_files.csv", "w", encoding="utf8") as fh:
+        fh.write("path,file_class,reason,converted_copy\n"
+                 "a.czi,raw,the file holds a photo of the slide of which Bio-Formats gives no image; so there is none in the output,\n"
+                 "b.czi,raw,Bio-Formats gives a part of the photo of the label only: 10 x 10 pixels; no image is made of it,\n"
+                 "c.czi,raw,,\n")
+    found = records.not_taken_in(str(tmp_path))
+    assert list(found) == ["photos_of_slides_left_out"] and found["photos_of_slides_left_out"]["source_files_total"] == 2
+    assert "Look at the photo in ZEN" in found["photos_of_slides_left_out"]["meaning"]
+
+
+def test_folders_that_were_not_searched(tmp_path):
+    """A folder that is not there and a link (access_denied.csv), and the folders of a source inside output_root (excluded_paths.csv)."""
+    with open(tmp_path / "access_denied.csv", "w", encoding="utf8") as fh:
+        fh.write("path,error,winerror,errno\n/n/gone,\"FileNotFoundError(2, 'No such file or directory')\",,2\n"
+                 "/d/link,a link to /e/real: not followed,,\n")
+    with open(tmp_path / "excluded_paths.csv", "w", encoding="utf8") as fh:
+        fh.write("path,rule,reason,n_files,bytes\n"
+                 "/d/out/raw/day1,exclude_paths:/d/out,output_root of this run (always excluded),4,100\n"
+                 "/d/out,exclude_paths:/d/out,output_root of this run (always excluded),9,900\n"          # as it should be
+                 "/d/old,exclude_dir_names:old,,3,30\n")                                                  # asked for
+    found = records.not_taken_in(str(tmp_path))["folders_not_read"]
+    assert [f["path"] for f in found["folders"]] == ["/n/gone", "/d/link", "/d/out/raw/day1"]
+    assert "lies inside output_root (/d/out)" in found["folders"][2]["error"]
+    assert not records.not_taken_in(str(tmp_path), tables=("catalog_files.csv",))        # a run that did not write these tables
+
+
+def test_links_between_the_sources_and_the_output_folder(site):
+    """ImProc goes by the names of the folders, not by the place to which a link leads."""
+    real, elsewhere = os.path.join(site.out, "raw"), os.path.join(site.root, "elsewhere")
+    os.makedirs(real)
+    os.makedirs(elsewhere)
+    to_output, in_output = os.path.join(site.root, "to_output"), os.path.join(site.out, "link")
+    try:
+        os.symlink(real, to_output, target_is_directory=True)
+        os.symlink(elsewhere, in_output, target_is_directory=True)
+    except OSError as err:
+        pytest.skip(f"no links can be made here: {err}")
+    with pytest.raises(Refused, match="lies inside output_root"):
+        site.api.new_config(site.config, [in_output], site.out, "Etc/UTC")
+    assert site.api.new_config(site.config, [to_output], site.out, "Etc/UTC")["ok"] is True
+
+
+@pytest.mark.parametrize("version", ["1.4.1", "1.4.0"])
+def test_a_source_folder_inside_the_output_folder(site, monkeypatch, version):
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", version)
+    raw = os.path.join(site.out, "raw")
+    os.makedirs(os.path.join(raw, "day1"))
+    with pytest.raises(Refused, match="lies inside output_root"):
+        site.api.new_config(site.config, [site.data, raw], site.out, "Etc/UTC")
+    assert not os.path.exists(site.config)
+    # a configuration that was not written by this server
+    site.source("a", ["s1"])
+    site.configure(sources=[site.data, raw])
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["folders_not_read"]["folders_total"] == 1 and run["plain_success"] is False
+    said = {"1.4.1": (1, "SOURCE FOLDERS NOT READ: 1 folder(s)"), "1.4.0": (0, "1 folder(s) in the sources that were not searched")}[version]
+    assert run["exit_code"] == said[0] and said[1] in run["exit_code_meaning"]
+    assert (f"ImProc says: catalog FAILED: the source folder {raw} lies inside output_root" in run["exit_code_meaning"]) is (version == "1.4.1")
 
 
 def test_a_folder_with_nothing_but_undated_images_says_what_was_left_out(site):
