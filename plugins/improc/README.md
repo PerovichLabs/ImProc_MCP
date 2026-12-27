@@ -22,6 +22,14 @@ The plugin does not contain ImProc. On the computer with the images, install:
 
 Windows and Linux are tested by the continuous integration of the repository. macOS is not tested.
 
+## Install from this repository
+
+| Client | Command |
+|---|---|
+| Claude Code | `/plugin install improc --marketplace PerovichLabs/ImProc_MCP` |
+| Codex | `codex plugin marketplace add PerovichLabs/ImProc_MCP`, then `codex plugin add improc@perovichlabs` |
+| Gemini CLI | `gemini extensions install https://github.com/PerovichLabs/ImProc_MCP` |
+
 ## Settings
 
 | Setting | Example on Windows | Example on Linux |
@@ -32,7 +40,7 @@ Windows and Linux are tested by the continuous integration of the repository. ma
 The results need a folder that does not lie inside the folder with the source images: name a second folder for them, or give
 images and results a subfolder each in one folder.
 
-- **Claude Code:** `/plugin configure improc@<marketplace>`, or `/config`.
+- **Claude Code:** `/plugin configure improc@perovichlabs`, or `/config`.
 - **Gemini CLI:** asked for at the installation; later `gemini extensions config improc`.
 - **Claude Cowork and Codex** have no settings for a plugin. Write them into the file `.improc-mcp/plugin.json` in your home
   folder (on Windows `C:\Users\you\.improc-mcp\plugin.json`), with every backslash twice:
