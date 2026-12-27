@@ -30,6 +30,8 @@ def main():
                 bad += 1
     # as ImProc: a summary, a line of its own only for what is not good, and (1.4.0) exit code 1 without its manifest
     print(json.dumps({"scope": {"match": args.match}, "series_not_ok": bad}))
+    if os.environ.get("FAKE_IMPROC_QA_WARNING"):                    # 1.4.1, whatever the result is
+        print(f"qa_full_run: WARNING: {os.environ['FAKE_IMPROC_QA_WARNING']}", file=sys.stderr)
     if bad:
         print(f"qa_full_run: {bad} series NOT ok (conversion or analysis)", file=sys.stderr)
     return 1 if bad or os.path.isfile(os.path.join(work, "_superseded")) else 0

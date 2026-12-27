@@ -3,7 +3,7 @@ and no microscopy in it. It is never installed."""
 import os
 import signal
 
-__version__ = os.environ.get("FAKE_IMPROC_VERSION", "1.3.1")
+__version__ = os.environ.get("FAKE_IMPROC_VERSION", "1.4.1")
 
 
 def end_by_a_fault():
@@ -15,8 +15,9 @@ def end_by_a_fault():
     os.kill(os.getpid(), signal.SIGSEGV)
 
 
-def end_by_java(memory=False):
+def end_by_java(memory=False, at=None):
     """End this process as Java does it on Windows, for an error in itself or because the memory of the computer ran out."""
     print("#\n# " + ("There is insufficient memory for the Java Runtime Environment to continue." if memory else
-                     "A fatal error has been detected by the Java Runtime Environment:") + "\n#", flush=True)
+                     "A fatal error has been detected by the Java Runtime Environment:") + "\n#"
+          + (f"\n# Problematic frame:\n# C  [{at}]" if at else ""), flush=True)
     os._exit(1)

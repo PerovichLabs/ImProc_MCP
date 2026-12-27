@@ -203,6 +203,7 @@ class JobStore:
             except FileExistsError:
                 now += dt.timedelta(microseconds=1)
         job = {"job_id": job_id, "kind": kind, "command": [str(c) for c in command], "started_utc": utc_now(),
+               "started_at": now.timestamp(),              # with its fraction: records.written_since
                "env": {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1", **activated_path(command[0])}, **details}
         # by file, not by -m: the runner needs nothing but the standard library, and no PYTHONPATH is set that
         # the ImProc command would inherit

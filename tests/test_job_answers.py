@@ -60,6 +60,8 @@ def test_table_of_an_earlier_catalogue_is_not_this_jobs(site):
     assert "earlier catalogue" in again["series"]["catalogue_note"]
     assert "unreadable_source_files" in site.api.read_records(site.config)         # the tables as they are now ...
     assert site.api.read_records(site.config)["running_job"]["job_id"] == again["job_id"]          # ... and why
+    with pytest.raises(records.RecordError, match=f"let a run .* come to its end.* The job {again['job_id']} is at work"):
+        site.api.read_records(site.config, "earlier_images")                       # so it is with a table that is not there
     site.gates("catalog")
     done = site.api.job_result(again["job_id"], wait_seconds=WAIT)
     assert done["ok"] and "UNREADABLE" not in done["exit_code_meaning"] and "catalogue_note" not in done["series"]
@@ -113,7 +115,7 @@ def test_new_records_are_counted_apart_from_earlier_ones(site):
     next_second()
     site.gates(close=["series_0", "series_1", "series_2"])
     again = site.api.convert(site.config, force=True, wait_seconds=0)
-    next_second()                      # a record of the second in which the job started counts as older
+    next_second()                      # so that no drive with whole seconds makes a record count as older
     site.gates("series_0")
     part = seen(site, again, lambda d: d["series"]["verified_ok"] == 1)
     assert part["series"]["records_of_earlier_runs"] == {"ok": 2} and part["series"]["no_record_yet"] == 0
@@ -173,6 +175,13 @@ def test_written_since_reads_every_kind_of_time(tmp_path):
     assert not records.written_since(same, since + 0.5)
     os.utime(path, (since + 2, since + 2))
     assert records.written_since(same, since + 0.5)
+    # when the start is known with its fraction, a record written later in the same second is of this job
+    os.utime(path, (since + 0.9, since + 0.9))
+    assert records.written_since(same, since, since + 0.4) and not records.written_since(same, since, since + 0.95)
+    wrong = {"status": records.WRONG_PIXEL_SIZE, "converted_utc": "2024-01-01T10:00:00+00:00", "record": path}
+    assert records.written_since(wrong, since, since + 0.4) and not records.written_since(wrong, since)
+    job = {"started_utc": "2025-01-01T10:00:00+00:00", "started_at": since + 0.4}
+    assert records.start_of(job) == (since, since + 0.4) and records.start_of({**job, "started_at": None}) == (since, since + 1)
     # no time in the record: that of the file; and ImProc adds the error of a failed conversion to a record that
     # keeps its earlier time
     path = str(tmp_path / "a.conversion.json")

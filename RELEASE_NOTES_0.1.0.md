@@ -1,13 +1,12 @@
 # ImProc MCP server 0.1.0: what it holds and what was tested
 
-This file was written before the release. The server's code is that of commit
-`bf016418...` (point 9 under "Tested"); after it only documents changed, and the
-file `NOTICE` was added to the package. The page of the release says what was run
-since.
+This file was written before the release. The last changes to the server's code
+are those under "After bf016418" below, for ImProc 1.4.1. Point 10 under
+"Tested" and the page of the release say what was run with them.
 
 ## What it is
 
-A Model Context Protocol server (stdio) for ImProc 1.3.1 and 1.4.0. It runs ImProc
+A Model Context Protocol server (stdio) for ImProc 1.4.1. It runs ImProc
 through its documented command line, so the outputs and records are those of
 ImProc, and it passes ImProc's exit codes and failures on unchanged. A series
 is reported as converted only when ImProc's own record says it was verified.
@@ -21,14 +20,22 @@ Tools: `improc_environment`, `improc_new_config`, `improc_catalog`,
 
 ## ImProc version and how it is installed
 
-The server is for ImProc 1.3.1 (tag `v1.3.1`; on PyPI as
-`improc-microscopy==1.3.1`) and for ImProc 1.4.0 (tag `v1.4.0`; on PyPI as
-`improc-microscopy==1.4.0`). What was run on a workstation with the code of
-1.4.0 before its release (points 7 and 8 below) ran at commit
-`339616646e11aeae1f7e556bdfe558eeced92dc4` of ImProc or at one with the same
-files, which still calls itself 1.3.1; continuous integration runs at the tag.
-Every test listed under "Tested" below that names ImProc 1.3.0 ran with the
-server as it was for ImProc 1.3.0.
+The server is for ImProc 1.4.1 (tag `v1.4.1`; on PyPI as
+`improc-microscopy==1.4.1`). ImProc before 1.4.1 converts some images wrongly
+and still gives them the status `ok`: with a wrong pixel size and scale bar, for
+example PALM images in Zeiss `.czi` files, with wrong pixels, for example
+some tile scans in Leica `.lif` files, or with a wrong time and sometimes a wrong
+date, as Zeiss `.lsm` images (the `KNOWN_ISSUES.md` of ImProc 1.4.1
+names the cases). The server was made and tested with ImProc 1.3.1 and 1.4.0
+first; it still runs them, and names the fault each time. Of the numbered
+points under "Tested" only point 10 ran with 1.4.1: points 2 to 9 name the
+version they ran with, and point 1 used a stand-in for ImProc. What else ran
+with 1.4.1 is at the end of "After bf016418". What was run on a
+workstation with the code of 1.4.0 before its release (points 7 and 8 below) ran
+at commit `339616646e11aeae1f7e556bdfe558eeced92dc4` of ImProc or at one with
+the same files, which still calls itself 1.3.1; continuous integration runs at
+the tag. Every test listed under "Tested" below that names ImProc 1.3.0 ran with
+the server as it was for ImProc 1.3.0.
 
 - The documented install is a clone of ImProc at the tag with an
   editable install, into the environment made from ImProc's
@@ -47,20 +54,21 @@ does not provide them.
 ## Tested
 
 Points 1 and 2 ran on hosted continuous integration runners, Linux and
-Windows; points 3 to 9 on Windows workstations.
+Windows; points 3 to 10 on Windows workstations.
 
 The code for ImProc 1.3.0 was tested at commit
 `ba0cb7facd7119b7b4bc461f795cbc8712ad4747b0608c985e2f1942395e7fd8`
-(point 4). Every later change to the code is listed here. The last of them was
-tested at commit
-`bf016418c8342fa189e8df69df83e9005dcdfe8a617679826887f3a5682e0de3` (point 9).
+(point 4). Every later change to the code is listed here. The last ones, under
+"After bf016418", were tested at commit
+`0590e0e974a2ed0c6bde2926886d34581b42208d9ca11be9fba9e29b2544f86a` (point 10).
 
-Changes to the server's code after `ba0cb7fa`, for ImProc 1.3.1 and, under
-"After 2e3d7437", for ImProc 1.4.0 too. They were tested at commit
+Changes to the server's code after `ba0cb7fa`, for ImProc 1.3.1, under
+"After 2e3d7437" for ImProc 1.4.0 too, and under "After bf016418" for ImProc
+1.4.1. They were tested at commit
 `38e30f014b9afdef3630918b1f4dec4363571656d94831db2af6b810d223e800` on two
 Windows workstations with the Python code of ImProc 1.3.1 (every step
 passed), except those under "After 38e30f01", "After 075df14d", "After
-2e3d7437", "After 9aecd0b8" and "After beb92337" below:
+2e3d7437", "After 9aecd0b8", "After beb92337" and "After bf016418" below:
 
 - `__init__.py`: the server is for ImProc 1.3.1. `improc_environment` reports
   another version as a problem; the server does not refuse it.
@@ -117,6 +125,78 @@ did, and `plain_success` in these cases:
   `catalogue_of_another_place` and no more.
 - The tests check in every answer about a job that each reason is marked, and
   continuous integration that ImProc has the version that the job is for.
+
+After bf016418, the state that point 9 tested:
+
+- The server is for ImProc 1.4.1. `improc_environment` answers `ok` false for
+  every other version, also for 1.3.1 and 1.4.0, which it accepted before; for a
+  version before 1.4.1 it says what that version gets wrong. No version is refused.
+- The answer about each run gives the version of ImProc that made it, from the
+  first line of the run (`improc_version`). For a version before 1.4.1 it holds
+  `improc_version_problem`, and `plain_success` is false. So a client that never
+  asked `improc_environment` is told too.
+- `improc_read_records` gives the version of ImProc that wrote each record, and
+  counts the images with status `ok` that an ImProc before 1.4.1 converted
+  (`converted_by_earlier_version`): they can be wrong.
+- ImProc 1.4.1 names images of an earlier version whose pixel size it finds to be
+  wrong and which it has not converted again (status `WRONG_PIXEL_SIZE`). For most
+  formats it can find them only after a catalogue step of its own.
+  `exit_code_meaning` says then that they must not be used, also while their record
+  still says `ok`. After a run of a part of the series, a note says how many of the
+  others an earlier version converted.
+- ImProc 1.4.1 draws no scale bar by the catalogue of an earlier version: it
+  refuses `render`, `analyse` and `report` without `catalog` then, and
+  `exit_code_meaning` repeats its line. The status
+  `REFUSED_CUT_PHOTO` of a photo of a slide has an explanation of its own.
+- When the console output of a run cannot be read at the moment in which the
+  answer looks for the version, for warnings or for series that were left out,
+  `plain_success` is `null` and `console_note` says why. Before, the note could be
+  missing.
+- `improc_verify_series` says beside exit code 0 that an ImProc before 1.4.1 can
+  confirm an image that is wrong.
+- A series whose record says `ok` and whose OME-TIFF has another number of bytes
+  than the record says, for example after a copy that was stopped, has the status
+  `OUTPUT_CHANGED` and is not counted as verified, whatever the version of ImProc
+  is. `improc_qa` names the new reasons for its exit code 1.
+- An image whose source file was changed or replaced after the conversion:
+  `exit_code_meaning` says so after `render`, `analyse` and `report`
+  (`SOURCE FILES CHANGED`), and after `report` the image has the status
+  `RECORD_OF_ANOTHER_SOURCE` instead of `ok`, until it is converted again or the
+  first file is back.
+- A folder in the sources that ImProc did not search because it is a link or lies
+  inside `output_root` is under `folders_not_read`. `improc_new_config` refuses a
+  source folder inside `output_root`.
+- `photos_of_slides_left_out` names the photos of slides in `.czi` files of which
+  ImProc 1.4.1 makes no image. A run without the step `catalog` also says how many
+  series ImProc held back for want of an acquisition date.
+- `improc_read_records` reads the table `earlier_images.csv` of ImProc 1.4.1
+  (`what=earlier_images`): images of an earlier run that have another folder or
+  name now, and whether the new image is there. `exit_code_meaning` repeats the
+  line in which ImProc says that it could not replace this table.
+- The answers of `improc_check_sources`, `improc_verify_series` and `improc_qa`
+  hold the lines of ImProc that limit their result, under `warnings`.
+- An incomplete source file is explained as cut short or without a file that
+  belongs to it: ImProc 1.4.1 refuses both.
+- ImProc 1.4.1 also refuses a whole `.vsi` file without `.ets` files that holds
+  several pictures, because Bio-Formats would not give them as they are. It has
+  the same status and other words; the answers say that a new copy does not help
+  then, and to do what the reason says.
+- When the console of a run that crashed names the library `jxrjava`, the answer
+  points to known issue 257 of ImProc 1.4.1 (damaged `.czi` files with JPEG XR).
+- A record that ImProc writes in the first second of a job counts for that job.
+- `NOTICE` is in the package and in the Claude Desktop extension.
+- ImProc 1.4.1 checks every file of a `.czi` recording that was divided into
+  several, and names the damaged one in its words. The answers then say that every
+  file of the recording is to be compared, that what is missing can be anywhere in
+  the image, and that an image of such a recording by an earlier version can be
+  black in part although its record says `complete`.
+- The tests with the real ImProc run with 1.4.1, 1.4.0 and 1.3.1. A new one
+  converts a made-up `.czi` file and reads the pixel size from the OME-TIFF: right
+  with 1.4.1; ten times too large with the others, whose answers must say so.
+  Another one goes on with 1.4.1 where 1.4.0 had converted two such images and a
+  Leica file: the wrong ones are named, one is converted again, and one whose
+  source file is gone is marked and counted as failed. A third one looks in the
+  code of ImProc 1.4.1 for the words by which the server knows a line or an entry.
 
 After 9aecd0b8, the state that point 7 tested. How a job is started and how
 the server opens files did not change:
@@ -251,9 +331,8 @@ Counts of a run (`api.py`, `records.py`, `_runjob.py`)
   not yet replaced in `waiting_output_moved_aside`. After the end every
   record counts, and `records_written_by_this_job` holds the new ones.
 - The times in the records are whole seconds. For a record of the second in
-  which the job started, the time of its file decides; one that was also
-  written within that second counts as earlier. (At b96534d6 such a record
-  counted as the job's own.)
+  which the job started, the time of its file decides. (At b96534d6 a record
+  of that second always counted as the job's own.)
 - The tables `catalog_files.csv`, `access_denied.csv` and
   `source_checks.csv` of an earlier run are not reported as findings of a
   job that has not written its own. The job record holds the time and size
@@ -481,7 +560,7 @@ Tests
    - the server's tests: 214 passed and 4 skipped with the code of 1.4.0, and
      the 10 tests with the real ImProc passed with 1.3.1 too;
    - Claude Desktop 20.3155.1.0 with the extension file: a run of
-     `catalog,convert,render,analyse` went on after Claude Desktop was closed.
+     `catalog,convert,render,analyse,report` went on after Claude Desktop was closed.
      Its 7 series were converted and rendered, and then the process crashed in
      `analyse` (exit code 3228369023), 85 s after Claude Desktop was closed.
      The same run ended with exit code 0 when the server was started with the
@@ -519,6 +598,27 @@ Tests
    - the 13 tests with the real ImProc passed with 1.4.0 and with 1.3.1, both
      from PyPI.
    Claude Desktop was not used again at this commit.
+
+10. The same workstation, at commit
+    `0590e0e974a2ed0c6bde2926886d34581b42208d9ca11be9fba9e29b2544f86a`, with
+    ImProc 1.4.1 from PyPI. No environment was activated, and every step passed:
+    - `improc_environment` named ImProc 1.4.1 and no problems;
+    - asked again about the finished run of point 9, the server gave the same
+      values, and now said that ImProc 1.4.0 made them, an earlier version that
+      converts some images wrongly;
+    - in the output folder of point 9, `render` alone was refused by ImProc
+      1.4.1 (exit code 1), because 1.4.0 had written the catalogue, and the answer
+      said so. A run of `catalog,convert,render,analyse,report` then ended with
+      exit code 0: ImProc converted one of the 7 series again (a Zeiss `.lsm` file,
+      to which 1.4.0 had given a wrong time), kept six, and confirmed the pixel
+      size of all 7 by a second reading of the file;
+    - the same steps in a new folder ended with exit code 0, 7 of 7 series
+      converted and analysed, and the pixel size of all 7 was confirmed too;
+    - `improc_verify_output` found all 259 listed files unchanged, in both folders;
+    - the 17 tests with the real ImProc passed with 1.4.1, also those that go on
+      with the output of 1.4.0; with 1.3.1, 15 passed and 2 were skipped because
+      they need 1.4.1.
+    Claude Desktop was not used again at this commit.
 
 ### Found by the run with the real ImProc and corrected
 
@@ -565,9 +665,10 @@ Tests
 - `improc_convert` with the render and analyse steps, and `improc_qa` after
   them, on more than a few files: the tests use one lifetime file, on Linux
   and Windows. They were run by hand on Linux with one small file and with
-  made-up `.czi` files, and render and analyse four times with 7 series on a
-  workstation (point 7, with the `PATH` of the activated environment, and points
-  8 and 9, with nothing activated). The report step ran with the real ImProc
+  made-up `.czi` files; the steps, without `improc_qa`, also with the 7 series of
+  points 7 to 10 on Linux, and six times with them on a workstation (point 7,
+  with the `PATH` of the activated environment, and points 8 to 10, with nothing
+  activated). The report step ran with the real ImProc
   only in runs made by hand; the tests run it against the stand-in.
 - The conversion of a real `.ims` file, and real `.oif` files at all.
 - macOS.
@@ -577,7 +678,7 @@ Tests
 - ImProc writes no output path of more than 250 characters, on every system
   and also with `LongPathsEnabled` = 1: exit code 1, and `run.log` says by how
   much `output_root` must be shortened (real, on Linux). ImProc 1.3.1 then
-  converts nothing, ImProc 1.4.0 the other series.
+  converts nothing; since 1.4.0 it converts the other series.
 - One job at a time on a work folder; a second one is refused.
 - A job that is `lost` may still be running; the lock file in the work
   folder tells.

@@ -61,10 +61,12 @@ class Site:
 # what an answer can hold beside exit code 0 that makes plain_success false. "warnings" is no such key, for some of its lines
 # count for nothing or stand under source_check too: test_improc_140.py says when they count
 REASONS = ("series_without_a_date", "source_files_without_pixel_data", "source_files_taken_for_thumbnails",
-           "series_with_too_long_paths")
+           "series_with_too_long_paths", "folders_not_read", "improc_version_problem")
 # how the reasons begin that have no key of their own, or one that can hold other things as well
-BEGINNINGS = (r"LEFT OUT BY THE CATALOGUE, ", r"OUTPUT MISSING: of ", r"ImProc gave \d+ warning",
-              r"(ImProc left out series of this run that|(at least )?\d+ series( that this run selected)?) have no verified OME-TIFF \(see ")
+BEGINNINGS = (r"LEFT OUT BY THE CATALOGUE, ", r"OUTPUT (MISSING|CHANGED): of ", r"SOURCE FILES CHANGED: when ", r"ImProc gave \d+ warning",
+              r"(ImProc left out series of this run, because it counts them as not converted or not verified|"
+              r"(at least )?\d+ series( that this run selected)? have no verified OME-TIFF) \(see ",
+              r"ImProc held back \d+ series and did not convert them, ")
 
 
 def check_reasons(out):
