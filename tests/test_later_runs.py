@@ -414,6 +414,16 @@ def test_an_ome_tiff_that_no_manifest_lists_is_named(site):
     assert [os.path.basename(f) for f in done["ome_tiffs_not_checked"]["files"]] == ["a_s2.ome.tif"]
 
 
+def test_a_file_that_is_no_ome_tiff_and_that_no_manifest_lists_is_named(site):
+    """ImProc says so since 1.4.0, in the words tested here, and counts it nowhere."""
+    lines = ("NOT CHECKED: 1 file(s) that no manifest below this folder lists: a/png/x.png (made by ...)",
+             "verify: 2 manifest(s), 110 files; 0 data file(s) changed, 0 missing: OK for the files checked; 1 file(s) NOT CHECKED")
+    run = check(site, "verify_output", f"print({chr(10).join(lines)!r})")
+    assert run["exit_code"] == 0 and run["console_notes"] == [lines[0]]
+    assert "NOT CHECKED: 1 file(s) of any kind that no manifest in this folder lists (see console_notes)" in run["exit_code_meaning"]
+    assert "NOT CHECKED" not in check(site, "verify_output", f"print({lines[1]!r})")["exit_code_meaning"]
+
+
 def test_a_file_that_only_a_replaced_manifest_lists_is_not_called_unlisted(tmp_path, site):
     """As ImProc writes them: a list of entries, relative to the output folder, also in _superseded."""
     top = os.path.join(site.root, "delivery")
@@ -425,6 +435,12 @@ def test_a_file_that_only_a_replaced_manifest_lists_is_not_called_unlisted(tmp_p
                         ("_superseded/20250101T000000Z/improc_manifest.json", "older")):
         with open(os.path.join(top, *place.split("/")), "w", encoding="utf8") as fh:
             json.dump({"files": [{"path": f"tif/{name}.ome.tif", "sha256": "0"}]}, fh)
+    assert [os.path.basename(f) for f in records.in_no_manifest(top, site.api.roots)] == ["none.ome.tif"]
+    # an output folder that was put into _superseded as a whole: its manifest is of its own files, not of those with their names
+    os.makedirs(os.path.join(top, "_superseded", "out_old", "tif"))
+    open(os.path.join(top, "_superseded", "out_old", "tif", "none.ome.tif"), "w").close()
+    with open(os.path.join(top, "_superseded", "out_old", "improc_manifest.json"), "w", encoding="utf8") as fh:
+        json.dump({"files": [{"path": "tif/none.ome.tif", "sha256": "0"}]}, fh)
     assert [os.path.basename(f) for f in records.in_no_manifest(top, site.api.roots)] == ["none.ome.tif"]
 
 
@@ -568,10 +584,23 @@ def test_what_this_job_left_out_stays_known_after_a_later_run(site):
     site.api.convert(site.config, steps="render", wait_seconds=WAIT)
     old = site.api.job_status(run["job_id"])
     assert "later_run" in old and old["plain_success"] is False and reasons(old) == ["series_without_a_date"]
-    # a new catalogue: what the first one left out is not known any more
+    # a new catalogue: which images the first one left out is not known any more. That there were some stands in the lines of the job
     site.api.convert(site.config, wait_seconds=WAIT)
     old = site.api.job_status(run["job_id"])
-    assert old["plain_success"] is None and "series_without_a_date" not in old and not reasons(old)
+    assert old["plain_success"] is False and "series_without_a_date" not in old
+    assert "NOT A PLAIN SUCCESS: ImProc held back 1 series and did not convert them" in old["exit_code_meaning"]
+
+
+def test_what_an_earlier_improc_left_out_is_not_known_after_a_later_run(site, monkeypatch):
+    """ImProc 1.4.0 says it in the catalogue only."""
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.0")
+    site.source("a", ["s1", ("s2", "NODATE")])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert "1 series without an acquisition date (see series_without_a_date)" in run["exit_code_meaning"]
+    site.api.convert(site.config, wait_seconds=WAIT)
+    old = site.api.job_status(run["job_id"])
+    assert "acquisition date" not in old["exit_code_meaning"] and "series_without_a_date" not in old
 
 
 @pytest.mark.parametrize("check, setting, key", [("incomplete", {}, "incomplete"),
@@ -661,8 +690,9 @@ def test_two_reasons_that_have_no_key_of_their_own(site):
     ([], {"steps": "render"}, ("ok", None), None), ([], {"steps": "analyse", "limit": 1}, ("ok", "0"), None)])
 def test_a_later_run_that_writes_its_tables_while_the_answer_is_made(site, monkeypatch, have, run, late, reason):
     """It comes between the look at the times of the tables and the reading of them. The answer is then that of a job with a
-    later run: neither a success, which is not known any more, nor what the later run left out."""
-    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.0")
+    later run: neither a success, which is not known any more, nor what the later run left out. The undated series that the job
+    itself held stay known, for its own lines name them."""
+    held = "ImProc held back 1 series" if reason == "series_without_a_date" else None
     site.source("a", ["s1"])
     if have:
         site.source("b", have)
@@ -686,7 +716,8 @@ def test_a_later_run_that_writes_its_tables_while_the_answer_is_made(site, monke
     monkeypatch.setattr(records, "series_status", meanwhile)
     for _ in range(2):                                        # while the later run writes, and at the next question
         old = site.api.job_status(job["job_id"])
-        assert once and "later_run" in old and old["plain_success"] is None and not reasons(old), old["exit_code_meaning"]
+        assert once and "later_run" in old and old["plain_success"] is (False if held else None), old["exit_code_meaning"]
+        assert old["exit_code_meaning"].count("NOT A PLAIN SUCCESS") == (1 if held else 0) and (held or "") in old["exit_code_meaning"]
         assert "series_without_a_date" not in old and "series_with_too_long_paths" not in old
 
 
@@ -730,10 +761,10 @@ def test_a_file_that_was_copied_again_is_not_called_incomplete(site):
     assert site.api.convert(site.config, wait_seconds=WAIT)["exit_code"] == 1
     site.source("a", ["s1"])
     next_second()
-    told = "1 source file(s) were incomplete when a run with convert checked them (see source_check.incomplete)"
+    told = ("1 source file(s) were incomplete, or not convertible as they are, when a run with convert checked them "
+            "(see source_check.incomplete)")
     for run in (site.api.catalog(site.config, wait_seconds=WAIT),
-                site.api.convert(site.config, match="b.fake", wait_seconds=WAIT),
-                site.api.convert(site.config, steps="report", wait_seconds=WAIT)):
+                site.api.convert(site.config, match="b.fake", wait_seconds=WAIT)):
         assert run["exit_code"] == 0 and run["plain_success"] is False and told in run["exit_code_meaning"]
         assert "unless that has been done since" in run["source_check"]["incomplete"]["meaning"]
     assert site.api.convert(site.config, wait_seconds=WAIT)["plain_success"] is True

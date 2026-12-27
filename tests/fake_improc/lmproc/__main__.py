@@ -26,47 +26,73 @@ says so) and "WARNED" (converted, with a warning of the second decoder in the re
 zeros or was not closed is refused when convert.on_suspect_source is "refuse"; and the configuration key fake_warnings holds
 the lines that the convert step gives as "WARNING convert: ...". The outcome "not checked" of a source file comes with a warning
 that its record does not hold when the file was converted before. The step render makes nothing and names the series that
-have no verified output, in the words of both versions. With FAKE_IMPROC_VERSION=1.4.0 a run without the catalogue step stops
-before it does anything when the catalogue names folders outside output_root.
+have no verified output, in the words of both versions. A run without the catalogue step stops before it does anything when the
+catalogue names folders outside output_root. With FAKE_IMPROC_VERSION=1.3.1 it does not, and render has the words of 1.3.1; the
+version is 1.4.1 when nothing is set, and the first line of a run names it.
+
+As in ImProc 1.4.1: a series with "WRONG_SIZE" gets a wrong pixel size from every version before 1.4.1, with the status ok.
+1.4.1 finds it when it has made the catalogue itself (column catalog_version). A run without the step convert then names it, and
+the record still says ok. With that step it is converted again when the source file is there; when that is gone, it counts as
+failed and the record gets the status WRONG_PIXEL_SIZE. Images that a new catalogue does not hold, because their source file is
+gone, are named too. Over the catalogue of an earlier version, render, analyse and report stop before they do anything. A source
+file that is not as it was when it was converted is named before render, analyse and report, and counts as failed there; convert
+converts its series again. source_hashes.csv has a row for each state of a file that convert has seen. Every run names the series without an acquisition date. A source folder inside output_root is not
+searched: excluded_paths.csv names its subfolders, and only 1.4.1 says so and counts it as failed. The configuration key
+fake_catalog_warnings holds lines that the catalogue gives as "  WARNING: ...", with two blanks before it. The word "whole" in the
+file <name>.fake.check stands for a whole .vsi that is refused, with other words than an incomplete file. A second line in that file
+is the name of another file of the same recording (a .czi that was divided), in which that was found.
 
 With FAKE_IMPROC_FAULT in the environment the process ends in the step analyse, which makes nothing otherwise: "analyse", it
-crashes, after a line of ImProc 1.4.0 about an earlier run; "java" and "java memory", Java ends it; "taskkill", it ends with
-exit code 1 and without a word; "worker", the words of Java are those of a worker process, and an exception of ImProc ends
-the run; "error", an exception that ImProc does not name. With "end" it crashes after its last file."""
+crashes, after a line of ImProc 1.4.0 about an earlier run; "java" and "java memory", Java ends it, and "jpeg xr", it does so in
+the library jxrjava; "taskkill", it ends with exit code 1 and without a word; "worker", the words of Java are those of a worker
+process, and an exception of ImProc ends the run; "error", an exception that ImProc does not name. With "end" it crashes after its last file."""
 import argparse
 import csv
 import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 
 import yaml
 
-from improc import end_by_a_fault, end_by_java
+from improc import __version__ as VERSION, end_by_a_fault, end_by_java
 
 from . import bf
 
 COLUMNS = ["action", "path", "rel", "series", "name", "out_base", "out_folder", "out_tif"]
 CHECK_COLUMNS = ["path", "series", "outcome", "reason", "missing_bytes", "zero_bytes_at_end", "warning"]
+WHOLE = ("the .vsi has no .ets file and holds 2 pictures behind its preview. The file itself is whole, and another copy of it does "
+         "not help")
 REASONS = {"incomplete": "the file ends 4096 bytes before the end of its last block",
            "ends in zeros": "the last 4096 bytes of the file are zero",
            "not closed": "the file was not closed by the program that wrote it",
            "not checked": "1 of the 3 stack folders of the .vsi hold no .ets file (stack1): images can be missing"}
 SUSPECT = ("ends in zeros", "not closed")
+EARLIER_VERSIONS = ("1.3.0", "1.3.1", "1.4", "1.4.0")               # versions that write wrong pixel sizes
+EARLIER = VERSION in EARLIER_VERSIONS
 
 
 def source_check(path):
     """The check of a source file, as lmproc.complete gives it."""
-    outcome = "complete"
+    outcome, other = "complete", ""
     if os.path.isfile(path + ".check"):
         with open(path + ".check", encoding="utf8") as fh:
-            outcome = fh.read().strip()
-    reason = REASONS.get(outcome, "")
+            outcome, _, other = fh.read().strip().partition("\n")
+    reason = WHOLE if outcome == "whole" else REASONS.get(outcome, "")
+    outcome = "incomplete" if outcome == "whole" else outcome
+    if other:                                             # since ImProc 1.4.1: what was found in another file of a divided .czi
+        reason = f"{other}, another file of the same recording" + (", is incomplete: " if outcome == "incomplete" else ": ") + reason
     return {"outcome": outcome, "reason": reason, "missing_bytes": 4096 if outcome == "incomplete" else 0,
-            "zero_bytes_at_end": 4096 if outcome == "ends in zeros" else 0,
+            "zero_bytes_at_end": 4096 if outcome == "ends in zeros" and not other else 0,
             "warning": reason if outcome != "incomplete" else ""}
+
+
+def why_not(check):
+    """The words before the reason of a file that is refused, as lmproc.complete.why_not."""
+    return f"the source file {'cannot be converted as it is' if check['reason'] == WHOLE else 'is incomplete'}: {check['reason']}"
 
 
 def now():
@@ -130,8 +156,94 @@ def need_java():
         sys.exit(2)
 
 
+def changed_since(row):
+    """Whether the source file is not as it was when this series was converted (ImProc 1.4.1 compares its SHA-256)."""
+    if EARLIER or not os.path.isfile(record_of(row)) or not os.path.isfile(row["path"]):
+        return False
+    try:
+        with open(record_of(row), encoding="utf8") as fh:
+            record = json.load(fh)
+    except ValueError:
+        return False
+    now = sha256(row["path"])
+    return record["status"] == "ok" and (record.get("source_used_files_sha256") or {}).get(row["path"], now) != now
+
+
+def sha256(path):
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def output_fault(row):
+    """What the tables of ImProc call a verified series whose OME-TIFF is not there (since 1.4.0), or has another number of bytes than
+    its record says (since 1.4.1); "" for any other."""
+    if not os.path.isfile(record_of(row)):
+        return ""
+    try:
+        with open(record_of(row), encoding="utf8") as fh:
+            record = json.load(fh)
+    except ValueError:
+        return ""
+    if record["status"] != "ok":
+        return ""
+    if not os.path.isfile(row["out_tif"]):
+        return "OUTPUT_MISSING"
+    return "" if record.get("output_bytes") in (None, os.path.getsize(row["out_tif"])) else "OUTPUT_CHANGED"
+
+
+def note_compared_size(row):
+    """ImProc 1.4.1 adds to the record of an earlier version what it found for the pixel size; nothing else in the record changes."""
+    if EARLIER or not os.path.isfile(record_of(row)):
+        return
+    with open(record_of(row), encoding="utf8") as fh:
+        record = json.load(fh)
+    if record["status"] == "ok" and record["versions"]["lmproc"] in EARLIER_VERSIONS and "pixel_size_compared_later" not in record:
+        write_json(record_of(row), {**record, "pixel_size_compared_later": {"lmproc": VERSION, "outcome": "confirmed", "note": ""}})
+
+
+def remember(work, path):
+    """Add the present state of a source file to source_hashes.csv, as ImProc does with each state that it reads."""
+    table, now = os.path.join(work, "source_hashes.csv"), os.stat(path)
+    row = [path, str(now.st_size), repr(now.st_mtime), sha256(path)]
+    with open(table, "a+", encoding="utf8", newline="") as fh:
+        fh.seek(0)
+        known = list(csv.reader(fh))
+        if row not in known:
+            csv.writer(fh).writerows([row] if known else [["path", "bytes", "mtime", "sha256"], row])
+
+
+def name_changed_sources(work, args):
+    """What a run of render, analyse or report says of them; the words of ImProc 1.4.1."""
+    rows = [r for r in selected(work, args) if r["action"] == "convert"]
+    for path in {r["path"] for r in rows if not EARLIER and os.path.isfile(r["path"])}:
+        remember(work, path)
+    names = [f"{r['out_folder']}/{r['out_base']}" for r in rows if changed_since(r)]
+    if names:
+        log(work, f"WARNING: the source file of {len(names)} image(s) is not the file that was converted: it was changed or replaced since. "
+                  "They count as not converted, and no picture, figure or table is made of them. Run --steps catalog,convert, then the "
+                  "other steps: " + ", ".join(names))
+
+
+def name_undated(work, args):
+    """What every run of 1.4.1 says of the series without an acquisition date; they have no output name for --match-base."""
+    with open(os.path.join(work, "catalog_series.csv"), encoding="utf8", newline="") as fh:
+        held = [r for r in csv.DictReader(fh) if r["action"] == "hold:NODATE" and re.search(args.match or "", r["path"], re.I)]
+    if held:
+        log(work, f"NOT CONVERTED: {len(held)} series are held, because LmProc read no acquisition date from the file (folder_date_issues.csv, status "
+                  "NODATE). Set "
+                  "undated.action: convert to convert them into NODATE_ folders: " + ", ".join(r["path"] for r in held))
+
+
 def catalog(cfg, work):
-    rows, found, unreadable = [], [], 0
+    rows, found, unreadable, inside = [], [], 0, []
+    for src in cfg["sources"]:
+        if src.startswith(cfg["output_root"] + os.sep) and os.path.isdir(src):
+            inside += [(src, os.path.join(src, name)) for name in sorted(os.listdir(src)) if os.path.isdir(os.path.join(src, name))]
+    with open(os.path.join(work, "excluded_paths.csv"), "w", encoding="utf8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["path", "rule", "reason", "n_files", "bytes"])
+        writer.writerows([path, f"exclude_paths:{cfg['output_root']}", "output_root of this run (always excluded)", 1, 1]
+                         for _, path in inside)
     denied = [src for src in cfg["sources"] if not os.path.isdir(src)]
     with open(os.path.join(work, "access_denied.csv"), "w", encoding="utf8", newline="") as fh:
         writer = csv.writer(fh)
@@ -144,6 +256,8 @@ def catalog(cfg, work):
     undated = "convert" if (cfg.get("undated") or {}).get("action", "hold") == "convert" else "hold:NODATE"
     for src in cfg["sources"]:
         for folder, _, files in sorted(os.walk(src)):
+            if any(folder == path or folder.startswith(path + os.sep) for _, path in inside):
+                continue
             for name in sorted(files):
                 path = os.path.join(folder, name)
                 if not name.endswith(".fake"):
@@ -183,16 +297,24 @@ def catalog(cfg, work):
         writer.writerow(["path", "n_series", "file_class", "reason", "converted_copy"])
         writer.writerows(found)
     with open(os.path.join(work, "catalog_series.csv"), "w", encoding="utf8", newline="") as fh:
-        writer = csv.DictWriter(fh, COLUMNS)
+        writer = csv.DictWriter(fh, COLUMNS + ([] if EARLIER else ["catalog_version"]))
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(rows if EARLIER else [{**row, "catalog_version": VERSION} for row in rows])
     log(work, f"catalog: {len(rows)} series")
+    for text in cfg.get("fake_catalog_warnings") or ():
+        log(work, f"  WARNING: {text}")
+    if inside and not EARLIER:
+        for src in dict.fromkeys(src for src, _ in inside):
+            left = [path for of, path in inside if of == src]
+            log(work, f"catalog FAILED: the source folder {src} lies inside output_root ({cfg['output_root']}), which is never searched. "
+                      f"{len(left)} folder(s) of the source were left out with all their images: {', '.join(left)}. Choose an output_root "
+                      "that does not hold a source folder")
     if unreadable:
         log(work, f"catalog: FAILED: {unreadable} vendor file(s) could not be opened (catalog_files.csv, "
                   "file_class unreadable)")
     if not rows:
         log(work, "catalog FAILED: no image series was found in the sources, so there is nothing to convert.")
-    return unreadable + len(denied) + (not rows)
+    return unreadable + len(denied) + (not rows) + (0 if EARLIER else len(inside))
 
 
 def write_source_checks(work, rows, checks):
@@ -214,15 +336,87 @@ def record_of(row):
     return os.path.join(os.path.dirname(row["out_folder"]), "meta", row["out_base"] + ".conversion.json")
 
 
+def work_of(row):
+    return os.path.join(os.path.dirname(os.path.dirname(row["out_folder"])), "_pipeline")
+
+
 def behaviour(row):
     with open(row["path"], encoding="utf8") as fh:
         return json.load(fh)[int(row["series"])].get("behave")
 
 
-def not_accepted(row):
+def wrong_size(row):
+    """Whether an earlier version converted this series with another pixel size than its source file states. The catalogue of such a
+    version does not hold the stated size."""
+    if EARLIER or not row.get("catalog_version") or not os.path.isfile(record_of(row)):
+        return False
+    try:
+        with open(record_of(row), encoding="utf8") as fh:
+            record = json.load(fh)
+    except ValueError:                                             # damaged: nothing is known about the image
+        return False
+    return record["status"] == "ok" and record.get("fake_pixel_size_um") == 0.1
+
+
+def name_wrong_sizes(work, args):
+    """What a run without the step convert says of them, before its steps; the words of ImProc 1.4.1."""
+    wrong = [r["out_base"] for r in selected(work, args) if wrong_size(r)]
+    if wrong:
+        log(work, f"WARNING: {len(wrong)} image(s) that an earlier version converted have a wrong pixel size (status "
+                  "WRONG_PIXEL_SIZE). No picture and no figure is made of them. Run --steps convert, then the other steps: "
+                  + ", ".join(wrong))
+
+
+def outside_the_catalogue(cfg, work):
+    """What 1.4.1 says of converted images that the catalogue does not hold; how many of them have the status WRONG_PIXEL_SIZE, which
+    it counts as failed."""
+    with open(os.path.join(work, "catalog_series.csv"), encoding="utf8", newline="") as fh:
+        known = {r["out_tif"] for r in csv.DictReader(fh)}
+    old, wrong, end = [], [], ".conversion.json"
+    for folder in sorted(os.listdir(cfg["output_root"])):
+        meta = os.path.join(cfg["output_root"], folder, "meta")
+        for name in sorted(os.listdir(meta)) if os.path.isdir(meta) else ():
+            tif = os.path.join(cfg["output_root"], folder, "ome", name[:-len(end)] + ".ome.tif")
+            if not name.endswith(end) or tif in known or not os.path.isfile(tif):
+                continue
+            try:
+                with open(os.path.join(meta, name), encoding="utf8") as fh:
+                    record = json.load(fh)
+            except ValueError:
+                continue
+            if record["status"] == "WRONG_PIXEL_SIZE":
+                wrong.append(name[:-len(end)])
+            elif record["status"] == "ok" and record.get("versions", {}).get("lmproc") in EARLIER_VERSIONS:
+                old.append(name[:-len(end)])
+    why = ("the catalogue does not hold them, because their source file is not in the folders of 'sources' or they have another name "
+           "or folder now")
+    if wrong:
+        log(work, f"WARNING convert: {len(wrong)} image(s) in the output folders have a wrong pixel size (status WRONG_PIXEL_SIZE; where "
+                  f"X is wrong, the scale bar is, too) and are not converted again: {why}. Put the source files back and run all steps, "
+                  f"or delete these images with their pictures: {', '.join(wrong)}")
+    if old:
+        log(work, f"WARNING convert: the pixel size of {len(old)} image(s) that an earlier version converted was not compared with "
+                  f"anything: {why}. Their pixel sizes and scale bars can be wrong although their records say ok (UPGRADING.md, "
+                  "entries 76 to 110). Put the source files back and run all steps, or compare a scale bar with the software of the "
+                  f"microscope: {', '.join(old)}")
+    return len(wrong)
+
+
+def not_accepted(row, refused):
     """An earlier output that is not taken as done: moved aside, and a record that says so until the new one."""
     record = record_of(row)
-    if behaviour(row) != "CHANGED" or not os.path.isfile(record) or not os.path.isfile(row["out_tif"]):
+    if not os.path.isfile(row["path"]) or not os.path.isfile(record) or not os.path.isfile(row["out_tif"]):
+        return
+    with open(record, encoding="utf8") as fh:
+        told = json.load(fh)["status"] == "WRONG_PIXEL_SIZE"
+    if told or wrong_size(row):
+        log(work_of(row), f"NOT ACCEPTED AS DONE {row['out_base']}: its pixel size is not the one that the file states: X 0.1 um, "
+                          "stated 0.01 um; converted again")
+    elif changed_since(row) and not refused:                 # nothing is done with the outputs of a file that is refused
+        log(work_of(row), f"NOT ACCEPTED AS DONE {row['out_base']}: the source file has changed; converted again")
+    elif output_fault(row) == "OUTPUT_CHANGED" and not refused:
+        log(work_of(row), f"NOT ACCEPTED AS DONE {row['out_base']}: the output is not the file that was verified; converted again")
+    elif behaviour(row) != "CHANGED":
         return
     moved = set_aside(row["out_tif"])
     set_aside(record)
@@ -237,9 +431,9 @@ def selected(work, args):
     with open(os.path.join(work, "catalog_series.csv"), encoding="utf8", newline="") as fh:
         rows = [r for r in csv.DictReader(fh) if r["action"] in ("convert", "hold:PATH_TOO_LONG")]
     if args.match:
-        rows = [r for r in rows if args.match in r["path"]]
+        rows = [r for r in rows if re.search(args.match, r["path"], re.I)]
     if args.match_base:
-        rows = [r for r in rows if args.match_base in r["out_base"]]
+        rows = [r for r in rows if re.search(args.match_base, r["out_base"], re.I)]
     return rows
 
 
@@ -250,16 +444,17 @@ def render(work, args):
         if os.path.isfile(record_of(row)):
             with open(record_of(row), encoding="utf8") as fh:
                 status = json.load(fh)["status"]
-        if status is None and os.environ.get("FAKE_IMPROC_VERSION") == "1.4.0":
+        if status is None and VERSION != "1.3.1":
             log(work, f"render: no PNG of {row['out_base']} (not converted: it has no conversion record)")
         elif status is None:
             log(work, f"render: no projection for {row['out_base']} (not converted)")
-        skipped += status not in (None, "ok")
+        skipped += status not in (None, "ok") or wrong_size(row)
     if skipped:
         log(work, f"render: {skipped} series NOT rendered because their conversion is not verified (png_skipped.csv)")
 
 
 def convert(cfg, work, args):
+    """What failed, as {word of the last line: number}."""
     rows = selected(work, args)
     held = [r for r in rows if r["action"] != "convert"]
     rows = [r for r in rows if r["action"] == "convert"]
@@ -270,38 +465,49 @@ def convert(cfg, work, args):
         rows = rows[:args.limit]
     if not rows:
         log(work, "convert: nothing selected")
-        log(work, "exit code 1: failed or not verified: " + (f"path_too_long {len(held)}, " if held else "") + "selected 1")
-        return 1
+        return {"path_too_long": len(held), "nothing_selected": 1}
     failed = 0
     checks = {path: source_check(path) for path in sorted({r["path"] for r in rows})}
+    for path in filter(os.path.isfile, checks):
+        remember(work, path)
     refuse = (cfg.get("convert") or {}).get("on_incomplete_source", "refuse") != "convert"
     suspect = (cfg.get("convert") or {}).get("on_suspect_source") == "refuse"
     for path, check in checks.items():
         n = sum(r["path"] == path for r in rows)
         if check["outcome"] == "incomplete" and refuse:
-            log(work, f"ERROR {path}: the source file is incomplete: {check['reason']}. {n} series not "
-                      "converted. Copy the file again from where it was first saved")
+            log(work, f"ERROR {path}: {why_not(check)}. {n} series not converted. "
+                      + ("Set convert.on_incomplete_source" if check["reason"] == WHOLE else
+                         "Copy the file again from where it was first saved"))
         elif check["outcome"] == "incomplete":
-            log(work, f"WARNING {path}: the source file is incomplete: {check['reason']}. It is converted all the same")
+            log(work, f"WARNING {path}: {why_not(check)}. It is converted all the same")
         elif check["warning"]:
             log(work, f"WARNING {path}: {check['warning']}. Compare the file with the one that the microscope "
                       "saved")
             if suspect and check["outcome"] in SUSPECT:
                 log(work, f"ERROR {path}: the source file may be incomplete: {check['warning']}. {n} series not converted")
-    look, begun = {}, set()
+    look, begun, gone = {}, set(), []
     for row in rows:
+        check = checks[row["path"]]
+        refused = check["outcome"] == "incomplete" and refuse or check["outcome"] in SUSPECT and suspect
         if row["path"] not in begun:
             begun.add(row["path"])
             for other in rows:
                 if other["path"] == row["path"]:
-                    not_accepted(other)
+                    not_accepted(other, refused)
         session, record = os.path.dirname(row["out_folder"]), record_of(row)
-        check = checks[row["path"]]
-        done = False
+        done, old = False, {}
         if os.path.isfile(record):
             with open(record, encoding="utf8") as fh:
-                done = json.load(fh)["status"] == "ok"
-        refused = check["outcome"] == "incomplete" and refuse or check["outcome"] in SUSPECT and suspect
+                old = json.load(fh)
+            done = old["status"] == "ok" and output_fault(row) != "OUTPUT_MISSING"
+        if wrong_size(row) or old.get("status") == "WRONG_PIXEL_SIZE":          # not_accepted has moved those with a source file
+            if done:
+                set_aside(record)
+                write_json(record, {**old, "status": "WRONG_PIXEL_SIZE", "status_before": "ok",
+                                    "status_reason": "its pixel size is not the one that the file states: X 0.1 um, stated 0.01 um"})
+            gone.append(row["out_base"])
+            failed += 1
+            continue
         if refused and done:            # counted as failed; the output of another state of the file and its record stay
             failed += 1
             continue
@@ -310,7 +516,8 @@ def convert(cfg, work, args):
             continue
         behave, converted_utc = behaviour(row), now()
         warned = {"warning": "8 of the 24 blocks of the image are not stored in the file"} if behave == "WARNED" else {}
-        if behave in ("CHANGED", "NODATE", "WARNED"):
+        um = 0.1 if behave == "WRONG_SIZE" and EARLIER else 0.01
+        if behave in ("CHANGED", "NODATE", "WARNED", "WRONG_SIZE"):
             behave = None
         time.sleep(float(cfg.get("fake_sleep", 0)))
         gate(cfg, f"series_{row['series']}")
@@ -319,7 +526,7 @@ def convert(cfg, work, args):
         if refused:
             sure = check["outcome"] == "incomplete"
             write_json(record, {"status": "REFUSED_INCOMPLETE_SOURCE" if sure else "REFUSED_SUSPECT_SOURCE",
-                                "reason": f"the source file {'is' if sure else 'may be'} incomplete: {check['reason']}",
+                                "reason": why_not(check) if sure else f"the source file may be incomplete: {check['reason']}",
                                 "failed_utc": now(),
                                 "source": row["path"], "source_series": int(row["series"]), "source_check": check})
             failed += 1
@@ -364,7 +571,8 @@ def convert(cfg, work, args):
         with open(out, "wb") as fh:
             fh.write(data)
         rec = {"status": behave or "ok", "verification": {"second_decoder": warned}, "converted_utc": converted_utc, "source": row["path"],
-               "source_series": int(row["series"]), "output": out, "source_check": check,
+               "source_series": int(row["series"]), "output": out, "output_bytes": len(data), "source_check": check, "versions": {"lmproc": VERSION},
+               "fake_pixel_size_um": um, "source_used_files_sha256": {row["path"]: sha256(row["path"])},
                "plane_zct": [[0, 0, 0], [1, 0, 0]], "plane_sha256": [hashlib.sha256(data).hexdigest()] * 2}
         if not behave and check["outcome"] not in ("complete", "not checked"):
             look[check["outcome"]] = look.get(check["outcome"], 0) + 1
@@ -382,20 +590,24 @@ def convert(cfg, work, args):
         if warned:
             log(work, f"WARNING {row['out_folder']}/{row['out_base']}: {warned['warning']}")
     write_source_checks(work, rows, checks)
+    for row in rows:
+        note_compared_size(row)
+    if gone:
+        log(work, f"WARNING convert: {len(gone)} image(s) that an earlier version converted have a wrong pixel size, and could not be "
+                  "converted again because their source file is not there (status WRONG_PIXEL_SIZE; in brackets the axes): "
+                  f"{', '.join(name + ' (X)' for name in gone)}. Where X is wrong, the scale bar is, too. Put the source files back and "
+                  "run all steps again")
     for text in cfg.get("fake_warnings") or ():
         log(work, f"WARNING convert: {text}")
     for outcome, n in look.items():
         log(work, f"convert: LOOK AT {n} series of {sum(c['outcome'] == outcome for c in checks.values())} source "
-                  f"file(s) with the check '{outcome}': the last planes can be missing although the status is ok "
+                  f"file(s) with the check '{outcome}': planes, mostly the last ones, can be missing although the status is ok "
                   "(source_checks.csv; column source_check of conversion_log.csv)")
-    failures = {"path_too_long": len(held), "convert": failed}
-    if any(failures.values()):
-        log(work, f"exit code 1: failed or not verified: {', '.join(f'{k} {v}' for k, v in failures.items() if v)}; see "
-                  "run.log and the step tables in <work_dir>/reports")
-    return 1 if any(failures.values()) else 0
+    return {"path_too_long": len(held), "convert": failed}
 
 
 def report(work):
+    """How many series have a record that is not ok, which ImProc counts as failed here too."""
     reports = os.path.join(work, "reports")
     os.makedirs(reports, exist_ok=True)
     with open(os.path.join(work, "catalog_series.csv"), encoding="utf8", newline="") as fh:
@@ -403,23 +615,29 @@ def report(work):
     counted = {k: 0 for k in ("complete", "ends_in_zeros", "not_closed", "incomplete", "not_checked",
                               "not_recorded")}
     lines = []
+    keys = ("out_folder", "image", "out_base", "action", "status", "source_check", "source_check_note")
     for r in rows:
         status, check = "", {}
         record = os.path.join(os.path.dirname(r["out_folder"]), "meta", r["out_base"] + ".conversion.json")
         if r["action"] == "convert" and os.path.isfile(record):
             with open(record, encoding="utf8") as fh:
                 rec = json.load(fh)
-            status, check = rec["status"], rec.get("source_check") or {}
+            status, check = "WRONG_PIXEL_SIZE" if wrong_size(r) else rec["status"], rec.get("source_check") or {}
+            status = "RECORD_OF_ANOTHER_SOURCE" if changed_since(r) else status
+            fault = output_fault(r) if status == "ok" else ""
+            if fault == "OUTPUT_MISSING" and VERSION != "1.3.1" or fault and not EARLIER:
+                status = fault
             if status == "ok":
                 counted[check.get("outcome", "not recorded").replace(" ", "_")] += 1
-        lines.append([r["out_base"], r["action"], status, check.get("outcome", ""),
+        lines.append([r["out_folder"], r["out_base"], r["out_base"], r["action"], status, check.get("outcome", ""),
                       check.get("warning") or check.get("reason", "")])
     with open(os.path.join(reports, "summary.json"), "w", encoding="utf8") as fh:
         json.dump({"series_in_catalogue": len(rows), "source_check_of_series_converted_ok": counted}, fh)
     with open(os.path.join(reports, "conversion_log.csv"), "w", encoding="utf8", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["out_base", "action", "status", "source_check", "source_check_note"])
+        writer.writerow(keys)
         writer.writerows(lines)
+    return sum(line[4] not in ("", "ok") for line in lines)
 
 
 def verify(argv):
@@ -440,7 +658,18 @@ def verify(argv):
     with open(os.path.join(args.out, "verification.json"), "w", encoding="utf8") as fh:
         json.dump({"status": "ok" if same else "FAILED_VERIFICATION"}, fh)
     print(("VERIFIED: " if same else "NOT VERIFIED: ") + args.ome_tiff)
+    for line in filter(None, os.environ.get("FAKE_IMPROC_VERIFY_LINES", "").split("|")):      # as 1.4.1 prints below its result
+        print("  " + line)
     return 0 if same else 1
+
+
+def end(work, failures):
+    """The exit code of a run, and the line that names what failed."""
+    if not any(failures.values()):
+        return 0
+    log(work, f"exit code 1: failed or not verified: {', '.join(f'{k} {v}' for k, v in failures.items() if v)}; see run.log and the "
+              "step tables in <work_dir>/reports")
+    return 1
 
 
 def main(argv):
@@ -455,6 +684,12 @@ def main(argv):
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--jobs", type=int, default=1)
     args = ap.parse_args(argv)
+    for name, text in (("--match", args.match), ("--match-base", args.match_base)):
+        try:
+            re.compile(text or "")
+        except re.error as err:
+            print(f"lmproc: {name} {text!r} is not a valid regular expression: {err}", file=sys.stderr)
+            return 2
     with open(args.config, encoding="utf8") as fh:
         cfg = yaml.safe_load(fh)
     need_java()
@@ -463,9 +698,10 @@ def main(argv):
     with open(os.path.join(work, "run_config.used.yaml"), "w", encoding="utf8") as fh:
         yaml.safe_dump(cfg, fh)
     steps = args.steps.split(",")
+    log(work, f"lmproc {VERSION} git None Bio-Formats 8.0.0")
     log(work, f"run: steps {args.steps}, jobs {args.jobs}")
-    code = said = 0
-    if "catalog" not in steps and set(steps) & {"convert", "render", "analyse"} and os.environ.get("FAKE_IMPROC_VERSION") == "1.4.0":
+    failures = {}
+    if "catalog" not in steps and set(steps) & ({"convert", "render", "analyse"} | (set() if EARLIER else {"report"})) and VERSION != "1.3.1":
         todo = [r for r in selected(work, args) if r["action"] == "convert"]
         other = [r["out_folder"] for r in todo if not r["out_folder"].startswith(cfg["output_root"] + os.sep)]
         if other:
@@ -474,14 +710,37 @@ def main(argv):
                       f"catalog ran. The steps {', '.join(steps)} would work in that other folder. Nothing was done. Run all steps, or "
                       "catalog before these steps, with the source files in the folders that 'sources' names (without them catalog "
                       "finds no image)")
-            log(work, f"exit code 1: failed or not verified: catalogue_of_another_place {len(todo)}; see run.log and the step tables in "
-                      "<work_dir>/reports")
-            return 1
+            return end(work, {"catalogue_of_another_place": len(todo)})
+    bars = ((cfg.get("render") or {}).get("scale_bar") or {}).get("enabled", True)
+    if "catalog" not in steps and set(steps) & {"render", "analyse", "report"} and bars and not EARLIER:
+        todo = [r for r in selected(work, args) if r["action"] == "convert"]
+        if not all(r.get("catalog_version") for r in todo):
+            log(work, f"STOPPED: ImProc 1.4.0 or an earlier version wrote the catalogue in {work}. It did not compare every pixel size "
+                      f"with the one that the source file states, so scale bars of the {len(todo)} selected image(s) can be wrong, and the "
+                      f"step(s) {', '.join(steps)} would draw them. Nothing was done. Run --steps catalog,convert,render,analyse,report "
+                      "once, with the source files in the folders that 'sources' names")
+            return end(work, {"catalogue_of_an_earlier_version": len(todo)})
     if "catalog" in steps:
-        code = 1 if catalog(cfg, work) else 0
+        failures["catalog"] = catalog(cfg, work)
+    if "convert" in steps and not EARLIER and os.path.isdir(os.path.join(work, "earlier_images.csv")):
+        # a folder here stands for a table that is open in another program on Windows, so that it cannot be moved
+        log(work, f"STOPPED: earlier_images.csv in {work} cannot be moved to _superseded/ ([WinError 32]). Nothing was converted. Is it "
+                  "open in another program, in a spreadsheet for example? Close it, and run again")
+        return end(work, {**failures, "table_in_use": 1})
+    if set(steps) & {"catalog", "convert", "report"} and not EARLIER:
+        failures["wrong_size_outside_the_catalogue"] = outside_the_catalogue(cfg, work)
+        if os.path.isdir(os.path.join(work, "earlier_images.csv")):
+            log(work, f"ERROR earlier_images.csv in {work} is that of an earlier run and could not be replaced ([WinError 32]): do not use "
+                      "it. Is it open in another program? Close it, and run again")
+            failures["table_in_use"] = 1
+    if not EARLIER:
+        name_undated(work, args)
     if "convert" in steps:
-        said = convert(cfg, work, args)                            # it says itself why it ends with 1
-        code = max(code, said)
+        failures.update(convert(cfg, work, args))
+    else:
+        name_wrong_sizes(work, args)
+    if set(steps) & {"render", "analyse", "report"}:
+        name_changed_sources(work, args)
     if "render" in steps:
         render(work, args)
     fault = os.environ.get("FAKE_IMPROC_FAULT")
@@ -489,8 +748,8 @@ def main(argv):
         print(f"provenance manifest: {work}/improc_manifest.json (of a run that was stopped: the 1 file(s) that it had finished)",
               flush=True)                                          # as ImProc 1.4.0 at the start of a run
         end_by_a_fault()
-    if "analyse" in steps and fault in ("java", "java memory"):
-        end_by_java(memory=fault == "java memory")
+    if "analyse" in steps and fault in ("java", "java memory", "jpeg xr"):
+        end_by_java(memory=fault == "java memory", at="libjxrjava.so+0x1" if fault == "jpeg xr" else None)
     if "analyse" in steps and fault == "taskkill":
         os._exit(1)
     if "analyse" in steps and fault == "worker":
@@ -500,9 +759,8 @@ def main(argv):
     if "analyse" in steps and fault == "error":
         raise AttributeError("stand-in error")
     if "report" in steps:
-        report(work)
-    if code and not said:
-        log(work, "exit code 1: failed or not verified: catalog 1; see run.log and the step tables in <work_dir>/reports")
+        failures["report"] = report(work)
+    code = end(work, failures)
     log(work, f"end: exit code {code}")
     if fault == "end":
         print(f"provenance manifest: {work}/improc_manifest.json", flush=True)

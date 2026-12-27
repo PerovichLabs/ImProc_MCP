@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from improc_mcp import api, jobs
+from improc_mcp import IMPROC_VERSIONS, api, jobs
 
 WAIT = 50
 
@@ -81,14 +81,19 @@ def test_a_python_beside_that_of_the_server(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------------ improc_environment
-def test_the_environment_can_calculate(site):
+@pytest.fixture
+def right_version(monkeypatch):
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", IMPROC_VERSIONS[0])           # any other is a problem of its own
+
+
+def test_the_environment_can_calculate(site, right_version):
     env = site.api.environment()
     assert env["ok"] is True and env["matrix_calculation_works"] is True
 
 
 @pytest.mark.parametrize("kind, said", [("crash", "CRASHED: "), ("missing", "No module named 'numpy'"), ("wrong", "wrong result"),
                                         ("openmp", "exit code 3 (OMP: Error #15: ")])
-def test_an_environment_that_cannot_calculate(site, monkeypatch, kind, said):
+def test_an_environment_that_cannot_calculate(site, monkeypatch, right_version, kind, said):
     monkeypatch.setenv("FAKE_IMPROC_NUMPY", kind)
     env = site.api.environment()
     assert env["ok"] is False and env["matrix_calculation_works"] is False and env["java_and_bioformats_present"] is True
@@ -97,7 +102,7 @@ def test_an_environment_that_cannot_calculate(site, monkeypatch, kind, said):
         assert ("0xC06D007F" if os.name == "nt" else "SIGSEGV") in env["problems"][0]
 
 
-def test_a_calculation_that_does_not_end(site, monkeypatch):
+def test_a_calculation_that_does_not_end(site, monkeypatch, right_version):
     ask = site.api._ask_python
 
     def slow(*args, timeout):
@@ -183,6 +188,7 @@ def make_again(site):
 
 
 @pytest.mark.parametrize("fault, begins", [("java", "CRASHED: Java"), ("java memory", "CRASHED: Java"),
+                                           ("jpeg xr", "CRASHED: Java"),
                                            ("taskkill", "the process ended with exit code 1, and ImProc gave no reason")])
 def test_exit_code_1_without_a_reason(site, monkeypatch, fault, begins):
     """On Windows Java ends the process with exit code 1 for an error in itself, and the Task Manager gives that code too.
@@ -192,6 +198,7 @@ def test_exit_code_1_without_a_reason(site, monkeypatch, fault, begins):
     run = run_with(site, monkeypatch, fault)
     assert run["exit_code"] == 1 and run["exit_code_meaning"].startswith(begins)
     assert "It ended before it had written its manifests" in run["exit_code_meaning"]
+    assert ("Known issue 257 of ImProc 1.4.1" in run["exit_code_meaning"]) is (fault == "jpeg xr")
     # a run with force that ended so has replaced files which no manifest lists
     site.api.convert(site.config, wait_seconds=WAIT)
     run = run_with(site, monkeypatch, fault, force=True)

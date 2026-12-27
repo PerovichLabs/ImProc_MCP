@@ -15,8 +15,9 @@ WAIT = 50
 
 
 def test_environment(site, monkeypatch):
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.1")
     env = site.api.environment()
-    assert env["ok"] and env["java_and_bioformats_present"] and env["improc_version"] == "1.3.1"
+    assert env["ok"] and env["java_and_bioformats_present"] and env["improc_version"] == "1.4.1"
     monkeypatch.setenv("FAKE_IMPROC_NO_JAVA", "1")
     env = site.api.environment()
     assert not env["ok"] and not env["java_and_bioformats_present"]
@@ -68,7 +69,9 @@ def test_catalog_then_convert_all_verified(site):
     full = site.api.read_records(site.config, "series_record", name="a_s1", full=True)
     assert len(full["record_content"]["plane_sha256"]) == 2
     over = site.api.read_records(site.config)
-    assert all(over["files_present"].values()) and over["series"]["verified_ok"] == 2
+    # earlier_images.csv is only there when an image of an earlier run has another folder or name now
+    assert [name for name, there in over["files_present"].items() if not there] == ["earlier_images.csv"]
+    assert over["series"]["verified_ok"] == 2
     table = site.api.read_records(site.config, "catalog_series", limit=2, offset=1)
     assert table["rows_total"] == 3 and len(table["rows"]) == 2 and table["rows"][1]["action"].startswith("skip")
     assert site.api.read_records(site.config, "summary")["summary"]["series_in_catalogue"] == 3
@@ -187,6 +190,7 @@ def test_lost_job_is_failed(site):
     os.utime(os.path.join(folder, "job.json"), (slow, slow))
     job = site.api.job_status("20000101-000000-abcdef")
     assert job["state"] == "running" and "has not reported yet" in job["note"]
+    assert "console_note" not in job and job["console_tail"] == []               # it has written nothing: no file is refused
 
     old = time.time() - jobs_module.START_MAX_AGE - 60
     os.utime(os.path.join(folder, "job.json"), (old, old))
@@ -194,6 +198,7 @@ def test_lost_job_is_failed(site):
     assert job["state"] == "lost" and job["ok"] is False and job["exit_code"] is None
     assert "treat the run as failed" in job["exit_code_meaning"]
     assert "has not reported at all within 300 s" in job["exit_code_meaning"] and "30 s" not in job["exit_code_meaning"]
+    assert "console.txt could not be read" in job["console_note"]
 
     # with a heartbeat, the heartbeat time counts, however new job.json is
     os.utime(os.path.join(folder, "job.json"))
