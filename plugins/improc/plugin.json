@@ -17,7 +17,7 @@
       "interface": {
         "displayName": "ImProc",
         "shortDescription": "Microscope files to OME-TIFF",
-        "longDescription": "ImProc converts files of microscope vendors (.vsi, .lif, .oif, .oib, .oir, .czi, .nd2, .lsm, .ims) to OME-TIFF, reads every written file back to check it, and records what was done. This plugin runs ImProc on your own computer, only in the folders you name: check files for being complete, catalogue them, convert them, check the outputs against their checksums and read the records.\n\nImProc is not in the plugin. Install it first with its conda environment, which holds Java and Bio-Formats.\n\nImage files stay on your computer. File names, metadata, log lines and tables that a tool returns become part of your conversation.",
+        "longDescription": "ImProc converts files of microscope vendors (.vsi, .lif, .oif, .oib, .oir, .czi, .nd2, .lsm, .ims) to OME-TIFF, reads every written file back to check it, and records what was done. This plugin runs ImProc on your own computer, only in the folders you name: check files for being complete, catalogue them, convert them, check the outputs against their checksums and read the records.\n\nImProc is not in the plugin. Install ImProc 1.4.1 first with its conda environment, which holds Java and Bio-Formats.\n\nImage files stay on your computer. File names, metadata, log lines and tables that a tool returns become part of your conversation.",
         "developerName": "Reilly Perovich",
         "category": "Research",
         "capabilities": ["Check source files", "Convert to OME-TIFF", "Verify outputs", "Read run records"],

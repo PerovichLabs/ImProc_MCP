@@ -1,7 +1,7 @@
 # Privacy policy of the ImProc MCP server
 
 This policy is for `improc-mcp`, the ImProc plugin and the ImProc extensions made from this repository. It was last changed
-on 26 December 2026 and describes version 0.1.0. ImProc and this server are made by Reilly Perovich
+on 27 December 2026 and describes version 0.1.0. ImProc and this server are made by Reilly Perovich
 ([ORCID 0009-0002-2767-9060](https://orcid.org/0009-0002-2767-9060)).
 
 ## In short
@@ -17,7 +17,7 @@ from there to the company that runs the model.
 | Microscope files and results in the folders you name | to check, catalogue and convert them, and to check the results | read on your computer; results are written there. No tool returns an image or its pixels |
 | File and folder names, full paths (often with your user name), metadata that the microscope wrote into the files (names of images, channels and objectives, sizes, dates), log lines and tables, which can hold measurements | they are the answers of the tools | to your AI client, only when a tool is called |
 | Your settings: the folder of the ImProc environment and the folders that may be used | to find ImProc and to refuse every other path | kept by your client, or by you in `.improc-mcp/plugin.json` in your home folder |
-| Job records: command, paths, console text | to find a long conversion again after the client was closed | `.improc-mcp/jobs` in your home folder |
+| Job records: command, paths, console text, on Windows also the `PATH` that the command was given (a list of program folders) | to find a long conversion again after the client was closed | `.improc-mcp/jobs` in your home folder |
 | A random installation number that ImProc makes once | it is written into ImProc's records, so that a result can be traced to the installation that made it | your user configuration folder and the records; it is not sent |
 
 The server does not read your chat, your client's memory or files outside the folders you name, apart from what

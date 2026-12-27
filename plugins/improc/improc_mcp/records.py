@@ -7,7 +7,9 @@ import csv
 import datetime as dt
 import io
 import json
+import ntpath
 import os
+import re
 import time
 
 import yaml
@@ -20,12 +22,17 @@ UNREADABLE = "RECORD_UNREADABLE"
 OUTSIDE = "RECORD_OUTSIDE_ROOTS"
 OTHER_SOURCE = "RECORD_OF_ANOTHER_SOURCE"   # the record under this output name is of another file or series
 OUTPUT_MISSING = "OUTPUT_MISSING"    # the record says ok and the OME-TIFF is not there (also a word of ImProc 1.4.0)
+OUTPUT_CHANGED = "OUTPUT_CHANGED"    # the record says ok and the OME-TIFF has another size (also a word of ImProc 1.4.1)
+OUTPUT_FAULTS = {OUTPUT_MISSING: "is not there", OUTPUT_CHANGED: "has another number of bytes than the one that was verified"}
 NOT_A_FAILURE = (VERIFIED, NO_RECORD, OTHER_SOURCE)     # the last two: this series was not converted
+WINDOWS_PATH = re.compile(r"[A-Za-z]:[\\/]|\\\\|//[^/\\]+/.*\\")          # as in lmproc/convert.py, recorded_sources
 
 # Since ImProc 1.3.1: the check of a source file before it is opened (lmproc/complete.py), kept in each record
 SOURCE_REFUSED = "REFUSED_INCOMPLETE_SOURCE"
 SUSPECT_REFUSED = "REFUSED_SUSPECT_SOURCE"      # ImProc 1.4.0, with convert.on_suspect_source: refuse
 NOT_CONVERTED = "FAILED_NOT_CONVERTED"
+WRONG_PIXEL_SIZE = "WRONG_PIXEL_SIZE"               # ImProc 1.4.1, of an image that an earlier version converted
+CUT_PHOTO = "REFUSED_CUT_PHOTO"                      # ImProc 1.4.1, of a photo of a slide in a .czi
 INCOMPLETE = "incomplete"
 LOOK_AT = ("ends in zeros", "not closed", INCOMPLETE)   # status ok, and planes can still be missing
 FAILED_DIR, SUPERSEDED_DIR, FAILED_SUFFIX = "_failed", "_superseded", ".FAILED.ome.tif"
@@ -33,24 +40,45 @@ MEANINGS = {
     NO_RECORD: "no conversion record is there: no run has selected this series yet, a run was stopped before it, its output "
                "folder (with tif and meta) was moved, renamed or deleted since or is on a drive that is not connected, or "
                "its conversion ended with an error that is in run.log only (improc_read_records what=run_log, name = the "
-               "out_base or ERROR). ImProc 1.3.1 writes no record for such an error; ImProc 1.4.0 does, unless the record "
+               "out_base or ERROR). ImProc 1.3.1 writes no record for such an error; since 1.4.0 it does, unless the record "
                "cannot be written",
     OUTPUT_MISSING: "the record says ok, but the OME-TIFF is not there: it was moved, renamed or deleted since. The series "
                     "has no OME-TIFF now. Put the file back; or convert again, for the next run with the step convert that "
                     "selects this series makes it again if the source file is there",
-    SOURCE_REFUSED: "the source file is incomplete (cut short, for example by a copy that did not finish). ImProc "
-                    "refused the whole file and converted none of its series: this is not a crash of the "
-                    "conversion and running it again changes nothing. Copy the file again from where the "
-                    "microscope saved it, then convert again",
+    OUTPUT_CHANGED: "the record says ok, but the OME-TIFF has another number of bytes than the one that was verified: a copy of "
+                    "it was stopped before its end, or another file has its place now. It must not be used. Put the verified "
+                    "file back; or convert again, for the next run with the step convert that selects this series makes it again "
+                    "if the source file is there",
+    SOURCE_REFUSED: "the source file is incomplete, or it cannot be converted as it is: it was cut short, for example by a copy "
+                    "that did not finish, or (since ImProc 1.4.1) a file or folder that belongs to it is missing or is not the "
+                    "right one, or the file is whole and Bio-Formats would not give its images as they are; reason says which. "
+                    "ImProc refused the whole file and converted none of its series: this is not a crash of the conversion and "
+                    "running it again changes nothing. Copy the file again, with everything that belongs to it, from where the "
+                    "microscope saved it, then convert again. When reason names another remedy that fits, for example other "
+                    "names for .czi tiles that were exported one by one, or to export each image of a .vsi as a file of its own, "
+                    "do that instead",
     SUSPECT_REFUSED: "the source file ends in zeros or was not closed, and the configuration says "
                      "convert.on_suspect_source: refuse. ImProc converted none of its series: this is not a crash. Compare "
-                     "the file with the one that the microscope saved and copy it again if they differ. If the file is "
-                     "whole, convert it once with convert.on_suspect_source: convert",
+                     "the file with the one that the microscope saved and copy it again if they differ. If the two are "
+                     "the same, convert it once with convert.on_suspect_source: convert",
     NOT_CONVERTED: "the series has no verified OME-TIFF now: its conversion ended with an error (see error), or ImProc no "
                    "longer accepts its earlier output and the conversion that replaces it has not passed (see reason). An "
                    "earlier file that was set aside is where output_moved_to says; one that could not be moved "
                    "(output_not_moved is there, or reason says it) is still under its name and must not be used. The next "
-                   "run that selects the series tries again",
+                   "run that selects the series tries again; do first what error says",
+    WRONG_PIXEL_SIZE: "an earlier version of ImProc gave this image another pixel size than its source file states (see "
+                      "status_reason; where X is wrong, the scale bar is, too), and it must not be used. ImProc could not "
+                      "convert it again, because a file from which it was made was not in its place or was refused, for example "
+                      "as incomplete (an ERROR line of run.log then says why). Put that file back, or copy it again with "
+                      "everything that belongs to it, then run the steps catalog,convert. If the source file is in its place and "
+                      "only a file beside it was renamed or moved on purpose, run catalog,convert for this image with force=true "
+                      "and match",
+    CUT_PHOTO: "a photo of the slide or of its label that the microscope saved in the .czi file. ImProc made no image of it, "
+               "because Bio-Formats does not give it as the file holds it, or because nothing shows that it does: reason says "
+               "which. When the reason is that the size of the photo in the file cannot be read, the picture can be whole, and "
+               "the file can be damaged. The scans of the file are converted as usual. This is not a crash, and running it again "
+               "on the same file changes nothing: look at the photo in ZEN. Do not use a picture that an earlier version made of "
+               "it before you have compared it with the photo in ZEN",
     UNREADABLE: "the conversion record of this series, if there is one, could not be read (see record_error): the series is "
                 "not counted as verified, and nothing is known about it from here. Ask again when record_error says that "
                 "the file was refused (permission denied, or in use): another program, for example a virus scanner, can have "
@@ -60,28 +88,43 @@ MEANINGS = {
                   "record_series): this series has not been converted. The next run that selects it converts it; an "
                   "output of the other one is then moved to _superseded",
 }
+REPLACED_TEXT = ("the record says ok, but when the step report last ran, the source file was not the file that was converted: "
+                 "it had been changed or replaced since. ImProc then counts this series as not converted (conversion_log: "
+                 "RECORD_OF_ANOTHER_SOURCE). Run the steps catalog,convert, then the others")
 NOT_MOVED_TEXT = ("An earlier output could not be moved (output_not_moved): it is still under its name (ome_tiff) and must "
                   "not be used")
 KEPT_TEXT = ("files that this job refused and that have series with status ok all the same: ImProc left the output and the record "
              "of an earlier run, which can be of another state of the file (see the ERROR lines of run.log)")
 LOOK_AT_TEXT = ("status ok, but not a plain success, which the exit code does not say: ImProc marked the source file of "
-                "these series ({marks}). The last planes can be missing or wrong although every check of the conversion passed. "
-                "Compare these files with the ones the microscope saved before the OME-TIFFs are used. This is said of the "
-                "series counted in series_ok_total. A file under source_files of which no series is counted there was marked "
-                "when source_checks.csv was written; its series have no verified OME-TIFF, or one that was made from the file "
-                "in another state")
+                "these series ({marks}). Planes, mostly the last ones, can be missing or wrong although every check of the "
+                "conversion passed. Compare these files with the ones the microscope saved before the OME-TIFFs are used. "
+                "When one was copied again, run catalog,convert with force=true and match (a pattern for the path of the "
+                "source file), then the other steps: without force ImProc keeps the image when the new copy has the size and "
+                "the time of the damaged one. All this is said of the series counted in series_ok_total. A file under "
+                "source_files of which no series is counted there was marked when source_checks.csv was written; its series "
+                "have no verified OME-TIFF, or one that was made from the file in another state, or by an earlier version of "
+                "ImProc that did not find this")
+# ImProc 1.4.1 checks every file of a .czi recording that ZEN divided into several, and says what it found in one of them of the
+# file that stands for the recording. How it names the other one, and what the texts about marked and refused files add then
+OTHER_PART = ", another file of the same recording"
+OTHER_PART_TEXT = (". A .czi recording was divided into several files here, and the damaged file can be another one than the file "
+                   "given as source or path: source_check_note, warning or reason names it. Compare every file of the recording; "
+                   "it is whole only when all of them are. What is missing can be anywhere in the image. ImProc before 1.4.1 "
+                   "looked at one file of a recording only: an image that it made can be black in part although its record says "
+                   "complete, so do not use it before the files are compared")
 WARNED_TEXT = ("status ok, but not a plain success, which the exit code does not say: ImProc wrote a warning into the record of "
                "these series (record_warning), for example that a part of the image is not in the source file, or that the "
                "second decoder could not read it. Pass the warning on before the OME-TIFFs are used")
 UNREADABLE_TEXT = ("vendor files that ImProc's catalogue could not open or refuses to open (catalog_files.csv, file_class "
                    "unreadable). The catalogue step ends with exit code 1 for them, and their series are not in the "
-                   "catalogue: they are not converted, and outputs of an earlier run, which are kept, are no longer "
-                   "counted. Read the reason of each file. (1) It says what to do, for example about the names or the tiles "
-                   "of .czi files: do that; an OME-TIFF that an earlier version of ImProc made from this file can be wrong. "
-                   "(2) It begins with 'the source file is incomplete': copy the file again. (3) It holds only an error of "
-                   "Bio-Formats: a file that is cut short can be the cause, for example a .vsi whose .ets pixel file is "
-                   "incomplete. Run improc_check_sources on it to see; a file which that calls 'not checked' is one it "
-                   "knows nothing about, not a complete one")
+                   "catalogue: they are not converted, and outputs of an earlier run, which are kept, are no longer counted. "
+                   "Read the reason of each file. (1) It says what to do, for example about the names or the tiles of .czi "
+                   "files: do that; an OME-TIFF that an earlier version of ImProc made from this file can be wrong. (2) It "
+                   "begins with 'the source file is incomplete' or 'the source file may be incomplete': copy the file again, "
+                   "with everything that belongs to it; with 'the source file cannot be converted as it is', do what it "
+                   "says. (3) It holds only an error of Bio-Formats: a file that is cut short can be the cause, for example "
+                   "an .oib, or with ImProc 1.3.1 a .vsi whose .ets pixel file is incomplete. Run improc_check_sources on it "
+                   "to see; a file which that calls 'not checked' is one it knows nothing about, not a complete one")
 # lmproc/catalog.py does not count the next two in its exit code: it could read these files
 NO_SERIES = "no image series in the container"     # how the reason of such a file begins (file_class unreadable)
 NO_SERIES_TEXT = ("vendor files that ImProc opened and that hold no image series, for example an empty LAS X project. "
@@ -93,14 +136,26 @@ NO_PIXELS_TEXT = ("vendor files whose pixel files are missing or empty (catalog_
                   "example a .vsi without the .ets files of its folder _<name>_, or an .oif without its folder "
                   "<name>.oif.files. Nothing of them is converted, and "
                   "ImProc's exit code does NOT count them. " + SAME_NAME)
-THUMBNAIL = "; only cellSens thumbnail readable"          # the reason when no pixel files are missing (header_only)
+THUMBNAIL = "; only cellSens thumbnail readable"          # how the reason ends then (header_only)
+WITHOUT_PIXELS = ("no .ets pixel folder", "no .oif.files companion folder")      # how it begins when pixel files are missing
 THUMBNAIL_TEXT = ("vendor files in which ImProc found nothing but 8-bit colour images of at most 1024 x 1024 pixels in one "
-                  "plane, which it takes for thumbnails (catalog_files.csv, file_class header_only). The file can be "
-                  "complete and the image real; for a .vsi it can also mean that its .ets files hold no image that can be "
-                  "read. It is NOT converted, and the exit code does not count it. " + SAME_NAME)
+                  "plane, which it takes for thumbnails (catalog_files.csv, file_class header_only). Since version 1.4.1 "
+                  "ImProc does this only with a .vsi, and with a .czi that gives nothing but the photos of its slide and "
+                  "label; before, with every file. The file can be complete and the image real; for a .vsi it can also mean "
+                  "that its .ets files hold no image that can be read, and with a version before 1.4.1 also that the .vsi "
+                  "itself was cut short. It is NOT converted, and the exit code does not count it. "
+                  + SAME_NAME)
+PHOTOS = ("no image is made of it", "there is none in the output")      # in the reason of a .czi whose scans are converted
+PHOTOS_TEXT = ("photos of the slide or of its label in .czi files of which ImProc 1.4.1 makes no image: Bio-Formats does not give "
+               "them, or gives them not as the file holds them, or nothing shows that it gives the whole photo (reason says "
+               "which; catalog_files.csv). The scans of the files are catalogued as usual, and the step catalog does not count "
+               "the photos in its exit code. A photo that is a series marked to convert gets the status REFUSED_CUT_PHOTO, and "
+               "every run with the step convert that selects it ends with exit code 1. Look at the photo in ZEN")
 NO_DATE = "hold:NODATE"            # action of a series without an acquisition date (undated.action: hold, the default)
-NO_DATE_TEXT = ("series that ImProc holds back because the file gives no acquisition date (catalog_series.csv, action "
-                "hold:NODATE). They are NOT converted, and neither the counts of series nor the exit code count them. "
+NO_DATE_TEXT = ("series that ImProc holds back because it read no acquisition date from the file (catalog_series.csv, action "
+                "hold:NODATE). They are NOT converted, and neither the counts of series nor the exit code count them. The file can "
+                "hold a date all the same: ImProc reads none from a Nikon .nd2, for example. "
+                "A file that is cut short can give no date either, and nothing says so here: run improc_check_sources on it first. "
                 "To convert them set undated.action: convert in the configuration and run again: they then go to a "
                 "folder whose name begins with NODATE")
 TOO_LONG = "hold:PATH_TOO_LONG"    # action of a series, ImProc 1.4.0; ImProc 1.3.1 stops the catalogue step instead
@@ -110,29 +165,41 @@ TOO_LONG_TEXT = ("series that ImProc holds back because a path of their outputs 
                  "the names (improc_read_records what=run_log, name=NOT CONVERTED), and what a shorter one means for "
                  "images that are converted already")
 SKIPPED_TEXT = ("how many series the catalogue leaves out by a rule (catalog_series.csv, column action); they are not "
-                "converted and are in no count of series. skip:thumbnail = a small 8-bit colour image beside other images "
-                "(it can be a real one), skip:lasx_derived = a product of an analysis in LAS X, skip:duplicate-series = "
-                "a series with the same pixels in another file stands for it (which can itself be held back or fail), "
-                "skip:class-not-in-include_classes = left out by include_classes in the configuration")
+                "converted and are in no count of series. skip:thumbnail = a small 8-bit colour image beside other images: since "
+                "ImProc 1.4.1 one in a .vsi (it can be a real one) or a photo of the slide or label in a .czi; before, one in "
+                "any file (it can be a real one, and version 1.4.1 converts it unless it is one of these two), skip:lasx_derived "
+                "= a product of an analysis in LAS X, skip:duplicate-series = a series with the same pixels in another file "
+                "stands for it (which can itself be held back or fail), skip:class-not-in-include_classes = left out by "
+                "include_classes in the configuration")
 BY_RULE = ("other", "derived_tif", "duplicate")       # the classes of catalog_files.csv that ImProc never converts
 FILES_OUT_TEXT = ("how many files the catalogue lists and never converts, by class and by the ending of the name "
                   "(catalog_files.csv, column file_class); the exit code does not count them. other = no file type that ImProc "
                   "takes: it takes .vsi, .lif, .oif, .oib, .oir, .czi, .nd2, .lsm and .ims, so an image in another "
-                  "microscope format is here, beside texts and pictures. derived_tif = every .tif and .tiff, taken for an "
+                  "microscope format is here, beside texts and pictures, and since version 1.4.1 every .oif file when the "
+                  "configuration says olympus_oif.enabled: false. derived_tif = every .tif and .tiff, taken for an "
                   "export and not opened. duplicate = another file in the sources holds the same images and stands for this one "
                   "(it can itself be held back or fail)")
-DENIED_TEXT = ("source folders that ImProc could not read or that are not there (access_denied.csv), for example on a "
-               "network drive that is not connected. Nothing below them was catalogued or converted; the catalogue "
-               "step ends with exit code 1 for them")
-INCOMPLETE_TEXT = ("source files that the table source_checks.csv or a conversion record names as incomplete (cut short). "
-                   "ImProc refuses such a "
-                   "file as a whole, unless the configuration says convert.on_incomplete_source: convert; this is "
-                   "not a crash of the conversion. Copy the files again from where the "
-                   "microscope saved them, unless that has been done since, then convert again. "
-                   "series_with_a_verified_output, where given, = series of these files that have one all the same: it was "
-                   "made from the file in another state, or its record does not say whether the file was complete. "
-                   "source_checks_csv, where given = what the table says of a file that a record names as incomplete: one "
-                   "of the two is older")
+DENIED_TEXT = ("folders and links in the sources that ImProc did not search; error says why. It could not read the folder, or "
+               "it is not there, for example on a network drive that is not connected (access_denied.csv). Or it is a link to "
+               "another folder, which ImProc does not follow, or a link that leads to nothing (both here since version 1.4.1). "
+               "Or it lies inside output_root, which ImProc never searches (excluded_paths.csv). Nothing below these folders was "
+               "catalogued or converted from there. The catalogue step ends with exit code 1 for them; for one inside "
+               "output_root only since version 1.4.1")
+OWN_OUTPUT = "output_root of this run"      # how the reason of such a folder begins in excluded_paths.csv
+OWN_OUTPUT_TEXT = "it lies inside output_root ({}): choose an output_root that does not hold a source folder"
+INCOMPLETE_TEXT = ("source files that the table source_checks.csv or a conversion record names as incomplete: cut short, or "
+                   "(since ImProc 1.4.1) a file or folder that belongs to it is missing or is not the right one, or the file "
+                   "is whole and Bio-Formats would not give its images as they are; reason says which. ImProc refuses such a "
+                   "file as a whole, unless the configuration says convert.on_incomplete_source: convert (which does not "
+                   "help when a file of a divided .czi recording has lost its list of blocks, the subblock directory); this "
+                   "is not a crash of the conversion. Copy the files again, with everything that belongs to them, from where "
+                   "the microscope saved them, unless that has been done since, then convert again. When reason names "
+                   "another remedy that fits, for example other names for .czi tiles that were exported one by one, or to "
+                   "export each image of a .vsi as a file of its own, do that instead. series_with_a_verified_output, where "
+                   "given, = series of these files that have one all the same: it was made from the file in another state, "
+                   "or by an earlier version of ImProc that did not find this, or its record does not say whether the file "
+                   "was complete. source_checks_csv, where given = what the table says of a file that a record names as "
+                   "incomplete: one of the two is older")
 
 # keys of conversion.json with one entry per plane; left out of the short form of a record
 PER_PLANE_KEYS = ("plane_sha256", "plane_zct")
@@ -244,6 +311,7 @@ def shorten(out: dict, shown: int = 5) -> dict:
                      (part("source_files_without_image_series"), "source_files"),
                      (part("source_files_without_pixel_data"), "source_files"),
                      (part("source_files_taken_for_thumbnails"), "source_files"),
+                     (part("photos_of_slides_left_out"), "source_files"),
                      (part("source_check", "refused_suspect"), "source_files"),
                      (part("source_check", "converted_with_a_warning"), "series_ok"), (part("warnings"), "lines"),
                      (part("series_without_a_date"), "series"), (part("series_with_too_long_paths"), "series"),
@@ -380,7 +448,7 @@ def _record(path: str) -> tuple:
     if not isinstance(rec, dict):
         return {"status": UNREADABLE, "record_error": "it does not hold what ImProc writes"}, {}
     entry = {"status": str(rec.get("status"))}
-    for name in ("reason", "error", "converted_utc", "failed_utc", "output_moved_to", "output_set_aside",
+    for name in ("reason", "status_reason", "error", "converted_utc", "failed_utc", "output_moved_to", "output_set_aside",
                  "output_not_moved"):
         if rec.get(name):
             entry[name] = str(rec[name])[:2000]
@@ -389,14 +457,17 @@ def _record(path: str) -> tuple:
     check = rec.get("source_check")
     if isinstance(check, dict) and check.get("outcome"):
         entry["source_check"] = str(check["outcome"])
-        note = check.get("warning") or check.get("reason")
+        note = note_of(check)
         if note and entry["source_check"] in LOOK_AT:
-            entry["source_check_note"] = str(note)[:2000]
+            entry["source_check_note"] = note[:2000]
+    versions = rec.get("versions")
+    if isinstance(versions, dict) and versions.get("lmproc"):
+        entry["improc_version"] = str(versions["lmproc"])[:50]             # which wrote the record
     if entry["status"] == VERIFIED:
         doubts = warnings_of(rec)
         if doubts:
             entry["record_warning"] = "; ".join(doubts)[:2000]
-    origin = {k: rec.get(k) for k in ("source", "source_series")}
+    origin = {k: rec.get(k) for k in ("source", "source_series", "source_used_files_sha256", "output_bytes")}
     if abs(time.time() - st.st_mtime) > 5:       # a file this new can change again without another time or size
         if len(_READ) >= _READ_MAX:
             _READ.clear()
@@ -404,18 +475,43 @@ def _record(path: str) -> tuple:
     return entry, origin
 
 
-def gone(path, roots) -> bool:
-    """Whether an OME-TIFF is not there. A place that cannot be looked at (outside the roots, no answer of a share) is
-    not said to be empty."""
+def output_fault(path, recorded, roots) -> str:
+    """OUTPUT_MISSING when an OME-TIFF is not there, OUTPUT_CHANGED when it has another number of bytes than its record says
+    (`recorded`; the rule of ImProc 1.4.1, lmproc/report.py, conversion_status), else "". Nothing is read of the file, so ""
+    does not say that it is unchanged. A place that cannot be looked at (outside the roots, no answer of a share) is not said
+    to be empty."""
     if not path or not os.path.isabs(path) or not roots.contains(path):
+        return ""
+    try:
+        now = os.stat(path).st_size
+    except (FileNotFoundError, NotADirectoryError):
+        return OUTPUT_MISSING
+    except OSError:
+        return ""
+    return OUTPUT_CHANGED if isinstance(recorded, int) and recorded != now else ""
+
+
+def source_is_back(origin: dict, row: dict, hashes: dict, roots) -> bool:
+    """Whether the source files of this row of the catalogue are again the ones that were converted, by the rule of ImProc
+    (lmproc/convert.py, recorded_sources and source_state), but without reading a file: `hashes` is source_hashes.csv, to which
+    ImProc adds the SHA-256 of each state of a file that it reads. What it does not hold is not known: False then."""
+    files = origin.get("source_used_files_sha256")
+    if not isinstance(files, dict) or not files:
         return False
     try:
-        os.stat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return True
-    except OSError:
-        pass
-    return False
+        # the catalogue can name another folder, and the paths of a record are those of the system that wrote it
+        rules = ntpath if WINDOWS_PATH.match(origin["source"]) else os.path
+        home, now = rules.dirname(origin["source"]), os.path.dirname(row["path"])
+        for was, sha in files.items():
+            path = os.path.normpath(os.path.join(now, *rules.relpath(was, home).split(rules.sep)))
+            if not roots.contains(path):
+                return False
+            st = os.stat(path)
+            if (hashes.get((path, st.st_size, st.st_mtime)) or hashes.get((was, st.st_size, st.st_mtime))) != sha:
+                return False
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
+    return True
 
 
 def series_status(work_dir: str, roots) -> list:
@@ -427,6 +523,15 @@ def series_status(work_dir: str, roots) -> list:
     # own report (lmproc/report.py)
     checks = {r.get("path"): r for r in table_rows(os.path.join(work_dir, "source_checks.csv"))}
     rows = [row for row in table_rows(table) if row.get("action") == "convert"]
+    # the step report of ImProc 1.4.1 finds the images whose source file was replaced since; their records still say ok
+    log = os.path.join(work_dir, "reports", "conversion_log.csv")
+    replaced = {(r.get("out_folder"), r.get("image")) for r in table_rows(log) if r.get("status") == OTHER_SOURCE}
+    told = modified(log)
+    try:
+        hashes = {(r["path"], int(r["bytes"]), float(r["mtime"])): r["sha256"]
+                  for r in (table_rows(os.path.join(work_dir, "source_hashes.csv")) if replaced else ())}
+    except (RecordError, KeyError, TypeError, ValueError):        # a run is adding to it: what the report said then stays
+        hashes = {}
     paths = [path for path in map(record_path, rows) if path and os.path.isabs(path) and roots.contains(path)]
     read = in_rounds(_record, paths, (RecordError, OSError))
     out, lost = [], []
@@ -446,35 +551,43 @@ def series_status(work_dir: str, roots) -> list:
             found, origin = read[path]
             if of_this_series(origin, row):
                 entry.update(found)
-                if entry["status"] == VERIFIED and gone(row.get("out_tif"), roots):
-                    entry.update(status=OUTPUT_MISSING, ome_tiff=row.get("out_tif"))
+                fault = output_fault(row.get("out_tif"), origin.get("output_bytes"), roots) if entry["status"] == VERIFIED else ""
+                # asked before the fault, as in ImProc, which cannot ask when the source file is not there now. The time is the
+                # earlier of the two: ImProc 1.4.1 adds to the record of an earlier version what it found for the pixel size,
+                # which makes the file new and not the conversion
+                if (entry["status"] == VERIFIED and (row.get("out_folder"), row.get("out_base")) in replaced
+                        and min(modified(path), looked_at(entry)) < told and not source_is_back(origin, row, hashes, roots)
+                        and not (fault and not os.path.exists(row.get("path") or ""))):
+                    entry.update(status=OTHER_SOURCE, meaning=REPLACED_TEXT, record_source=origin["source"], source_replaced=True)
+                elif fault:
+                    entry.update(status=fault, ome_tiff=row.get("out_tif"))
                     lost.append(entry)
             else:                                # what went wrong with another file is nothing to say of this one
                 entry.update({k: found[k] for k in ("converted_utc", "failed_utc") if k in found}, status=OTHER_SOURCE,
                              record_source=origin["source"], record_series=origin["source_series"])
         out.append(entry)
     if lost:
-        # a run replaces a file and its record one after the other: "gone" is said only of what is gone at a second look
+        # a run replaces a file and its record one after the other: this is said only of what is so at a second look
         time.sleep(0.5)
         for entry in lost:
             try:
-                found, _ = _record(entry["record"])
+                found, origin = _record(entry["record"])
             except FileNotFoundError:            # the record was moved aside too: a run is at work on this series
-                found = {"status": NO_RECORD}
+                found, origin = {"status": NO_RECORD}, {}
             except (RecordError, OSError):
                 continue
-            if found["status"] != VERIFIED or not gone(entry["ome_tiff"], roots):
-                entry.update(found)
+            fault = output_fault(entry["ome_tiff"], origin.get("output_bytes"), roots) if found["status"] == VERIFIED else ""
+            entry.update({**found, "ome_tiff": entry["ome_tiff"], "status": fault} if fault else found)
     for entry, row in zip(out, rows):
         entry["verified"] = entry["status"] == VERIFIED
         if entry["verified"]:
             entry["ome_tiff"] = row.get("out_tif")       # the record names the place before the outputs were moved
             last = checks.get(entry["source"]) or {}
             if "source_check" not in entry and last.get("outcome") in LOOK_AT:
-                entry.update(source_check=last["outcome"], source_check_note=last.get("warning") or last.get("reason"),
+                entry.update(source_check=last["outcome"], source_check_note=note_of(last),
                              source_check_from="source_checks.csv: the last check of the file, the record holds none")
-        if entry["status"] in MEANINGS:
-            entry["meaning"] = MEANINGS[entry["status"]]
+        if entry["status"] in MEANINGS and not entry.get("source_replaced"):
+            entry["meaning"] = with_other_part(MEANINGS[entry["status"]], entry.get("reason"))
         if entry.get("output_not_moved") and not entry["verified"] and entry["status"] != NOT_CONVERTED:   # which says it
             entry["meaning"] = (entry["meaning"] + ". " if "meaning" in entry else "") + NOT_MOVED_TEXT
         if entry["verified"] and entry.get("source_check") in LOOK_AT:
@@ -487,23 +600,27 @@ def series_status(work_dir: str, roots) -> list:
 def not_taken_in(work_dir: str, tables=("catalog_files.csv", "catalog_series.csv", "access_denied.csv"),
                  shown: int = 20, too_long: bool = False) -> dict:
     """What the catalogue step did not take in, from those of its tables that are named in `tables`: vendor files
-    that it could not open, files without an image series, files without their pixel files or taken for thumbnails,
-    series that are held back or left out, files of the classes that ImProc never converts, and source folders that it
-    could not read. Only what there is; {} when there is nothing. too_long: name the series whose output paths are too
-    long also when catalog_series.csv is not among `tables`, for every run that selects one fails for it."""
-    unread, empty, no_pixels, small, held, long, skipped, by_rule = [], [], [], [], [], [], {}, {}
+    that it could not open, files without an image series, files without their pixel files or taken for thumbnails, photos
+    of slides, series that are held back or left out, files of the classes that ImProc never converts, and source folders
+    that it did not search (with access_denied.csv also those that excluded_paths.csv names for this). Only what there is;
+    {} when there is nothing. too_long: name the series whose output paths are too long also when catalog_series.csv is not
+    among `tables`, for every run that selects one fails for it."""
+    unread, empty, no_pixels, small, photos, held, long, skipped, by_rule = [], [], [], [], [], [], [], {}, {}
     for row in table_rows(os.path.join(work_dir, "catalog_files.csv")) if "catalog_files.csv" in tables else ():
         reason = row.get("reason") or ""
         entry = {"path": row.get("path"), "reason": reason[:1500]}       # what to do can stand at its end
         if row.get("file_class") == "unreadable":
             (empty if reason.startswith(NO_SERIES) else unread).append(entry)
         elif row.get("file_class") == "header_only":
-            (small if reason == THUMBNAIL else no_pixels).append({**entry, "converted_copy": row.get("converted_copy") or None})
+            thumbnail = reason.endswith(THUMBNAIL) and not reason.startswith(WITHOUT_PIXELS)
+            (small if thumbnail else no_pixels).append({**entry, "converted_copy": row.get("converted_copy") or None})
         elif row.get("file_class") in BY_RULE:
             ends = by_rule.setdefault(row["file_class"], {})
             end = os.path.splitext(row.get("path") or "")[1].lower() or "(none)"
             end = end if end in ends or len(ends) < 20 else "(others)"
             ends[end] = ends.get(end, 0) + 1
+        elif any(text in reason for text in PHOTOS):
+            photos.append(entry)
     listed = "catalog_series.csv" in tables
     for row in table_rows(os.path.join(work_dir, "catalog_series.csv")) if listed or too_long else ():
         action = row.get("action") or ""
@@ -518,11 +635,16 @@ def not_taken_in(work_dir: str, tables=("catalog_files.csv", "catalog_series.csv
             skipped[action] = skipped.get(action, 0) + 1
     denied = [{"path": row.get("path"), "error": (row.get("error") or "")[:500]} for row in
               (table_rows(os.path.join(work_dir, "access_denied.csv")) if "access_denied.csv" in tables else ())]
+    for row in table_rows(os.path.join(work_dir, "excluded_paths.csv")) if "access_denied.csv" in tables else ():
+        output = (row.get("rule") or "").partition(":")[2]          # output_root itself, inside a source, is left out rightly
+        if (row.get("reason") or "").startswith(OWN_OUTPUT) and row.get("path") != output:
+            denied.append({"path": row.get("path"), "error": OWN_OUTPUT_TEXT.format(output)})
     out = {}
     for key, text, rows in (("unreadable_source_files", UNREADABLE_TEXT, unread),
                             ("source_files_without_image_series", NO_SERIES_TEXT, empty),
                             ("source_files_without_pixel_data", NO_PIXELS_TEXT, no_pixels),
-                            ("source_files_taken_for_thumbnails", THUMBNAIL_TEXT, small)):
+                            ("source_files_taken_for_thumbnails", THUMBNAIL_TEXT, small),
+                            ("photos_of_slides_left_out", PHOTOS_TEXT, photos)):
         if rows:
             out[key] = {"meaning": text, "source_files_total": len(rows), "source_files": rows[:shown]}
             if "converted_copy" in rows[0]:
@@ -548,18 +670,26 @@ def started(text) -> float:
         return 0.0
 
 
-def written_since(entry: dict, since: float) -> bool:
+def start_of(job: dict) -> tuple:
+    """(start of a job in whole seconds, the same with its fraction): what written_since needs."""
+    since, at = started(job.get("started_utc")), job.get("started_at")
+    return since, at if isinstance(at, (int, float)) else int(since) + 1
+
+
+def written_since(entry: dict, since: float, at: float | None = None) -> bool:
     """Whether the conversion record of `entry` (of series_status) was written after the second of the time
     `since` (seconds since 1970): by the time in the record (converted_utc, when the conversion of the series began,
     or failed_utc of one that did not pass), else by the time of the record file.
 
     The times in the records are whole seconds. When that second is the one in which the job started, the time of the
-    file decides: an earlier run on the same work_dir had ended by then, so its record was written in that second or
-    before. A record that was begun and written within that second cannot be told from one of an earlier run and is
-    taken as older: a job may then leave out a record of its own, but does not count an earlier one."""
+    file decides, which has a fraction: an earlier run on the same work_dir had ended when the job started, at the time `at`
+    (ImProc 1.4.1 marks an image with WRONG_PIXEL_SIZE less than a second later). Without `at`, for a job of an earlier
+    version of this server, or on a drive that keeps whole seconds only, such a record is taken as older: a job may then
+    leave out a record of its own, but does not count an earlier one."""
     if entry["status"] in (NO_RECORD, OUTSIDE):
         return False
     since = int(since)
+    at = since + 1 if at is None else at
     for key in ("converted_utc", "failed_utc"):
         try:
             when = dt.datetime.fromisoformat(entry[key].replace("Z", "+00:00"))
@@ -571,12 +701,13 @@ def written_since(entry: dict, since: float) -> bool:
             return True
         if int(when.timestamp()) == since:
             break
-        # ImProc changes one kind of record later and leaves its time: it adds the error to FAILED_NOT_CONVERTED
-        # when the new conversion has failed. Only the time of the file shows that
-        if not (entry["status"] == NOT_CONVERTED and entry.get("error")):
+        # ImProc changes two kinds of records later and leaves their time: it adds the error to FAILED_NOT_CONVERTED when the
+        # new conversion has failed, and writes WRONG_PIXEL_SIZE into the record of an image that it could not convert again.
+        # Only the time of the file shows that
+        if not (entry["status"] == WRONG_PIXEL_SIZE or entry["status"] == NOT_CONVERTED and entry.get("error")):
             return False
     try:
-        return int(os.path.getmtime(entry["record"])) > since
+        return os.path.getmtime(entry["record"]) >= at
     except (KeyError, OSError, TypeError):
         return False
 
@@ -651,7 +782,8 @@ def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = 
     cut = [r for _, r in last.values() if r["outcome"] == INCOMPLETE]
     refused = [e for e in refused if last[e["source"]][1]["outcome"] == INCOMPLETE]
     if refused or cut:
-        out["incomplete"] = {"meaning": INCOMPLETE_TEXT, "series_refused": len(refused),
+        out["incomplete"] = {"meaning": with_other_part(INCOMPLETE_TEXT, *(r.get("reason") for r in cut)),
+                             "series_refused": len(refused),
                              "source_files_total": len(cut), "source_files": cut[:shown]}
         # refused as well, but ImProc writes no record over that of an output it had verified before
         names = {r["path"] for r in cut}
@@ -668,8 +800,12 @@ def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = 
     suspect = [e for e in held_back if newest.get(e["source"], (0.0, LOOK_AT[0]))[1] in LOOK_AT]
     if suspect:
         names = sorted({e["source"] for e in suspect})
-        out["refused_suspect"] = {"meaning": MEANINGS[SUSPECT_REFUSED], "series_refused": len(suspect),
+        other = {e["source"]: e["reason"] for e in suspect if OTHER_PART in str(e.get("reason"))}
+        out["refused_suspect"] = {"meaning": with_other_part(MEANINGS[SUSPECT_REFUSED], *other.values()),
+                                  "series_refused": len(suspect),
                                   "source_files_total": len(names), "source_files": names[:shown]}
+        if other:
+            out["refused_suspect"]["reasons"] = [other[path] for path in names[:shown] if path in other]
     # files to compare because of their images: not those of which every series was refused
     none_made = {e["source"] for e in held_back} - {e["source"] for e in marked}
     seen = [r for r in files if r.get("outcome") != INCOMPLETE and r["path"] not in none_made]
@@ -693,7 +829,8 @@ def source_check(work_dir: str, entries: list, shown: int = 20, summary: bool = 
         marks = sorted(set(by) | {r["outcome"] for r in seen}
                        | {k.replace("_", " ") for k in counts}) or ["see source_checks.csv"]
         keys = ("out_base", "source", "series", "ome_tiff", "source_check", "source_check_note")
-        out["to_look_at"] = {"meaning": LOOK_AT_TEXT.format(marks=", ".join(marks)),
+        said = [e.get("source_check_note") for e in marked] + [r.get("warning") for r in seen]
+        out["to_look_at"] = {"meaning": with_other_part(LOOK_AT_TEXT.format(marks=", ".join(marks)), *said),
                              "series_ok_total": len(marked), "series_ok_by_source_check": by,
                              "series_ok": [{k: e[k] for k in keys if k in e} for e in marked[:shown]],
                              "source_files_total": len(seen), "source_files": seen[:shown]}
@@ -720,6 +857,19 @@ def set_aside(folders: list, kind: str, roots) -> list:
     return sorted(found)
 
 
+def note_of(check: dict) -> str:
+    """What ImProc says of a source file that it marked. Of an incomplete one it can say two things: the reason names what is
+    missing, and the warning another fault, of another file of a divided recording, for example."""
+    why = check.get("reason") if check.get("outcome") == INCOMPLETE else None
+    warning = check.get("warning")
+    return ". ".join(str(t) for t in (why, warning if warning != why else None) if t) or str(check.get("reason") or "")
+
+
+def with_other_part(text: str, *told) -> str:
+    """The text about marked or refused files; with what is to be said of a divided recording when ImProc's words name one."""
+    return text + OTHER_PART_TEXT if any(OTHER_PART in str(t) for t in told) else text
+
+
 def in_no_manifest(target: str, roots) -> list:
     """The OME-TIFFs below a folder that no manifest there lists, not even one that a later run moved to _superseded.
     `improc verify` does not look at them and does not name them. ImProc writes a manifest at the end of a run, of the
@@ -728,9 +878,15 @@ def in_no_manifest(target: str, roots) -> list:
     listed, found = set(), {}
     for folder, sub, names in os.walk(target):
         sub[:] = sorted(d for d in sub if roots.contains(os.path.join(folder, d)))
-        # the paths in a manifest are relative to its folder; of a replaced one, to the folder that holds _superseded
-        base = next((os.path.dirname(f) for f in (folder, os.path.dirname(folder))
-                     if os.path.basename(f) == SUPERSEDED_DIR), folder)
+        # the paths in a manifest are relative to its folder; of a replaced one, in _superseded or in a folder there that has the
+        # time as its name, to the folder that holds _superseded (improc.provenance.manifest_base). An output folder that
+        # somebody put into _superseded has manifests of its own
+        above = os.path.dirname(folder)
+        base = folder
+        if os.path.basename(folder) == SUPERSEDED_DIR:
+            base = above
+        elif os.path.basename(above) == SUPERSEDED_DIR and re.match(r"\d{8}T\d{6}Z", os.path.basename(folder)):
+            base = os.path.dirname(above)
         aside = {SUPERSEDED_DIR, FAILED_DIR, "_staging"} & set(os.path.relpath(folder, target).split(os.sep))
         for name in names:
             path = os.path.join(folder, name)

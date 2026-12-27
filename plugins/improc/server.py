@@ -87,7 +87,7 @@ def serve_setup_help(found: list[str]) -> int:
     from mcp.server.mcpserver import MCPServer
     from mcp.types import ToolAnnotations
 
-    from improc_mcp import __version__
+    from improc_mcp import IMPROC_VERSIONS, __version__
 
     mcp = MCPServer("improc", version=__version__, instructions="ImProc is not set up yet. Call improc_environment and "
                     "tell the person what it says is missing. Nothing can be converted or checked before.")
@@ -99,7 +99,7 @@ def serve_setup_help(found: list[str]) -> int:
     async def improc_environment() -> dict:
         """Says what is missing before ImProc can be used from here. Reads and starts nothing."""
         return {"ok": False, "improc_mcp_version": __version__, "problems": found,
-                "what_to_do": "Ask the person to install ImProc with its conda environment "
+                "what_to_do": f"Ask the person to install ImProc {' or '.join(IMPROC_VERSIONS)} with its conda environment "
                               "(https://github.com/PerovichLabs/ImProc_MCP#install), to fill in the two settings of the "
                               "plugin and to restart the client. Which folders may be used is the person's choice.",
                 "settings_file": SETTINGS_FILE,

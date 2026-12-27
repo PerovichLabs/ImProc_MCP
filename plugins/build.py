@@ -3,7 +3,7 @@
 """
 Bring plugins/improc up to the server in src/improc_mcp, or check that it is.
 
-    python plugins/build.py            copy the server and the licence into the plugin, then check
+    python plugins/build.py            copy the server, LICENSE and NOTICE into the plugin, then check
     python plugins/build.py --check    check only; exit code 1 and one line per difference
 
 Why there is a copy: people who install a plugin from a directory get only the folder of the plugin, so all that it runs
@@ -27,7 +27,8 @@ SERVER = TOP / "src" / "improc_mcp"
 
 def pairs():
     """(original, copy) of every file that is copied."""
-    yield TOP / "LICENSE", PLUGIN / "LICENSE"
+    for name in ("LICENSE", "NOTICE"):
+        yield TOP / name, PLUGIN / name
     for source in sorted(SERVER.glob("*.py")):
         yield source, PLUGIN / "improc_mcp" / source.name
 

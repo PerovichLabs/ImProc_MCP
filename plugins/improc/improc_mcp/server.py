@@ -26,23 +26,23 @@ from .roots import OutsideRoots, Roots
 
 # Claude Code passes on the first 2,048 characters of this text and of the description of each tool, and no more.
 INSTRUCTIONS = f"""\
-This server runs ImProc {" or ".join(IMPROC_VERSIONS)} (microscope vendor files to verified OME-TIFF) through ImProc's \
-own command line and reads its records.
+This server runs ImProc {" or ".join(IMPROC_VERSIONS)} (microscope vendor files to verified OME-TIFF) through its \
+command line and reads its records.
 
 Order: improc_environment -> improc_check_sources (optional) -> improc_new_config (or an existing file) -> \
 improc_catalog -> improc_convert -> improc_job_result until the job has ended -> improc_read_records -> \
-improc_verify_output. A conversion takes minutes to hours: ask again later while "state" is "running". All paths are \
+improc_verify_output. A conversion can take hours: ask again later while "state" is "running". All paths are \
 absolute, inside the roots.
 
-Rules for reporting to a person:
+Reporting to a person:
 - Give exit_code and exit_code_meaning as returned. "ok" is true only for exit code 0; any other code, a cancelled or \
 a lost run is no success, not even a partial one.
 - A series is converted only if its record has status "ok" (verified: true). A file without it does not count.
-- "plain_success": false with exit code 0: say why. source_check.to_look_at = planes can be missing or wrong although \
-the status is ok: name the files, to be compared with those the microscope saved. "warnings" = pass on what ImProc \
-warns of and advises; it can be about images of an earlier run.
-- REFUSED_INCOMPLETE_SOURCE, source_check.incomplete = the source file is cut short and must be copied again. It is no \
-crash; do not advise running it again unchanged.
+- "plain_success": false with exit code 0: every NOT A PLAIN SUCCESS in exit_code_meaning is a reason; give all. \
+source_check.to_look_at = planes can be missing or wrong despite status ok: name the files (also those in notes), to \
+compare with the originals. "warnings": pass them on, with the advice; they can be about images of an earlier run.
+- REFUSED_INCOMPLETE_SOURCE, source_check.incomplete = source file cut short, without a file of it or unusable (reason): \
+copy it again, unless done since, or do what reason says.
 - Name what the catalogue left out, for it is in no count: unreadable_source_files, folders_not_read, \
 source_files_without_pixel_data, source_files_taken_for_thumbnails, series_without_a_date, series_with_too_long_paths, \
 series_left_out; of files_left_out the images in formats ImProc does not take.
@@ -76,8 +76,9 @@ def build(api: Api) -> MCPServer:
 
     @mcp.tool(**hints("Check the ImProc installation", read_only=True))
     async def improc_environment() -> dict:
-        """Versions of this server and of ImProc, the root folders, and whether ImProc's environment has Java
-        and Bio-Formats (looked up without starting Java). Call this first."""
+        """Versions of this server and of ImProc, the root folders, whether ImProc's environment has Java and
+        Bio-Formats (looked up without starting Java), and whether its NumPy can calculate. Call this first, and
+        again after a run that crashed."""
         return await call(api.environment)
 
     @mcp.tool(**hints("Write a new run configuration", read_only=False))
@@ -87,7 +88,8 @@ def build(api: Api) -> MCPServer:
         (sources, output_root, work_dir, config_dir, timezone). Never overwrites a file. work_dir defaults to
         <output_root>/_pipeline, config_dir to the folder of config_file. timezone is an IANA name: the zone the
         microscope computers were set to. output_root, work_dir and config_dir must lie outside every source
-        folder, or ImProc refuses each run: a config_file beside the images needs a config_dir elsewhere."""
+        folder, or ImProc refuses each run: a config_file beside the images needs a config_dir elsewhere. No source
+        folder may lie inside output_root: ImProc leaves out the subfolders of such a source folder."""
         return await call(api.new_config, config_file, sources, output_root, timezone, work_dir, config_dir)
 
     @mcp.tool(**hints("Catalogue the source folders", read_only=False, destructive=True))
@@ -112,26 +114,30 @@ def build(api: Api) -> MCPServer:
         A run that is started again skips the series already verified. Exit code 1: at least one series failed, a
         source file or folder could not be read, an output path is too long, or nothing was selected (the answer says
         which; for the series see improc_read_records what=series_status, and what=run_log with name=ERROR). A source
-        file that is incomplete (cut short) is refused as a whole, status REFUSED_INCOMPLETE_SOURCE, exit code 1: the
-        file must be copied again; that is not a crash. A file marked "ends in zeros" or "not closed" is converted with status ok
-        and exit code 0, and its last planes can be wrong: the answer then holds plain_success false and
-        source_check.to_look_at. Images without an acquisition date are not converted, and the exit code does not count
-        them, unless the configuration says undated.action: convert (see series_without_a_date in the answer)."""
+        file that is cut short, lacks a file that belongs to it or cannot be converted as it is (see reason) is refused
+        as a whole, status REFUSED_INCOMPLETE_SOURCE, exit code 1: copy it again, with all that belongs to it, or do what
+        reason says instead; no crash. A file marked
+        "ends in zeros" or "not closed" is converted with status ok and exit code 0, and planes of it can be wrong: the
+        answer then holds plain_success false and source_check.to_look_at. Images of which ImProc reads no acquisition
+        date are not converted, and the exit code does not count them, unless the configuration says undated.action:
+        convert (see series_without_a_date in the answer)."""
         return await call(api.convert, config_file, steps, jobs, match, match_base, limit, force, wait_seconds)
 
     @mcp.tool(**hints("Check an output folder against its manifests", read_only=True))
     async def improc_verify_output(target: str, include_superseded: bool = False,
                                    wait_seconds: float = 20) -> dict:
-        """Check an output folder (or one improc_manifest.json) against its manifests
-        (python -m improc verify): every listed file is hashed again. Exit code 0: all data files match and none is
-        missing (a changed run record, also a conversion.json, is only named in the console lines); 1: a data file
-        differs or a file is missing (the console lines name them, and say where a later run moved a replaced file
-        to); 2: nothing was checked, or the check ended early at a file that cannot be read. Outputs that failed
+        """Check an output folder (or one improc_manifest.json) against its manifests (python -m improc verify): every
+        listed file is hashed again. Exit code 0: all data files match and none is missing (a changed log,
+        run_config.used.yaml or source_hashes.csv is only named in the console lines, unless it is empty; before
+        ImProc 1.4.1 so was every other run record); 1: a file differs or is missing, since ImProc 1.4.1 also a
+        manifest of an earlier run (the console lines name them, and say where a later run moved a replaced file to);
+        2: nothing was checked, or the check ended early at a file that cannot be read. Outputs that failed
         (tif/_failed/) are listed and hashed like all others: exit code 0 does not mean that they are good, and one
         that was removed counts as missing. A file that only a manifest of an earlier run (in folders _superseded)
-        lists is checked against that one. include_superseded checks every earlier manifest in full: files that a
-        later run replaced are then reported as changed or missing, with exit code 1. ome_tiffs_not_checked in the answer
-        = OME-TIFFs that no manifest in the folder lists: not checked. Needs no Java. Returns a job."""
+        lists is checked against that one. include_superseded checks every earlier manifest in full: data files that a
+        later run replaced are then reported as changed or missing, with exit code 1, and run records that a later run
+        wrote again are named. ome_tiffs_not_checked in the answer = OME-TIFFs that no manifest in the folder lists: not
+        checked. Needs no Java. Returns a job."""
         return await call(api.verify_output, target, include_superseded, wait_seconds)
 
     @mcp.tool(**hints("Check source files for being complete", read_only=True))
@@ -139,12 +145,13 @@ def build(api: Api) -> MCPServer:
         """Check vendor files for being complete, before a conversion
         (python -m lmproc.tools.check_sources <folder or file> ... [--counts]). paths: folders (searched with
         their subfolders) or files. Reads only, writes nothing, needs no Java. The console lines name each file
-        that is INCOMPLETE (cut short), not readable (ERROR) or marked (WARNING: ends in zeros, not closed),
-        then the counts per file type; counts=true gives the counts only. Exit code 0: none found incomplete (marked
-        files and files counted as 'not checked' do not change it: read the counts; .oib, .oir and .oif, and with ImProc
-        1.3.1 .ims, are checked for zeros at their end only); 1: at least one incomplete or not readable, a folder that
-        could not be listed, or no vendor file found; 2: nothing was checked.
-        Returns a job."""
+        that is INCOMPLETE (cut short, or, since ImProc 1.4.1, without a file or folder that belongs to it, or a whole
+        .vsi that ImProc refuses), not readable (ERROR) or marked (WARNING: ends in zeros, not closed, or a doubt about
+        a file that is counted as complete), then the counts per file type; counts=true gives the counts only. Exit
+        code 0: none found incomplete (marked files and files counted as 'not checked' do not change it: read the
+        counts; .oib, before ImProc 1.4.1 also .oir and .oif, and with 1.3.1 also .ims, are checked for zeros at their
+        end only); 1: at least one incomplete or not readable, a folder that could not be listed, or no vendor file
+        found; 2: nothing was checked. Returns a job."""
         return await call(api.check_sources, paths, counts, wait_seconds)
 
     @mcp.tool(**hints("Check one OME-TIFF against its source", read_only=False, destructive=True))
@@ -154,9 +161,10 @@ def build(api: Api) -> MCPServer:
         (python -m lmproc verify). out: a folder for the verification record, outside the source folder; use one of
         its own, not the output folder of a conversion: an earlier record there, and an improc_manifest.json, is
         moved to _superseded.
-        Exit code 0: verified; 1: not verified (the pixels or only metadata such as channel names: the console lines
-        that begin with FAIL say which; or the OME-TIFF could not be read to its end); 2: nothing was verified, for
-        example because a file cannot be read. Needs Java and Bio-Formats."""
+        Exit code 0: verified (read the lines WARNING, NOT CHECKED, NOT CONFIRMED and not compared beside it); 1: not
+        verified (the pixels or only metadata such as channel names: the console lines that begin with FAIL say which; or
+        the OME-TIFF could not be read to its end); 2: nothing was verified, for example because a file cannot be read.
+        Needs Java and Bio-Formats."""
         return await call(api.verify_series, source, series, ome_tiff, out, jvm_heap, wait_seconds)
 
     @mcp.tool(**hints("Check that a full run is complete", read_only=False, destructive=True))
@@ -183,8 +191,8 @@ def build(api: Api) -> MCPServer:
         in their conversion records, plain_success, source_check when a source file is incomplete or
         marked (status ok, planes can be missing), and the warnings of ImProc. While the job runs, the count leaves
         out the records of earlier runs. unreadable_source_files, folders_not_read, source_files_without_pixel_data,
-        source_files_taken_for_thumbnails, series_without_a_date and series_with_too_long_paths name what the catalogue of
-        this job left out."""
+        source_files_taken_for_thumbnails, photos_of_slides_left_out, series_without_a_date and series_with_too_long_paths
+        name what the catalogue of this job left out."""
         return await call(api.job_result, job_id, wait_seconds, tail_lines)
 
     @mcp.tool(**hints("List jobs", read_only=True))
@@ -209,6 +217,8 @@ def build(api: Api) -> MCPServer:
           look_at true = status ok, but the source file is marked and planes can be missing);
         overview, series_status and summary add source_check when a source file is incomplete or marked;
         source_checks (source_checks.csv of the convert step: the check of each source file);
+        earlier_images (earlier_images.csv: images of an earlier run that have another folder or name now, and whether
+          the new image is there);
         failed_outputs (files in tif/_failed/: outputs that did not pass; none is a converted series);
         superseded (files in folders _superseded: replaced or moved aside by a later run, not the current output);
         series_record (name = out_base, or out_folder/out_base when several folders have it: the
