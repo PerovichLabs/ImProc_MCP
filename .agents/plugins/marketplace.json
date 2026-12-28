@@ -1,0 +1,12 @@
+{
+  "name": "perovichlabs",
+  "interface": { "displayName": "PerovichLabs" },
+  "plugins": [
+    {
+      "name": "improc",
+      "source": { "source": "local", "path": "./plugins/improc" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Research"
+    }
+  ]
+}

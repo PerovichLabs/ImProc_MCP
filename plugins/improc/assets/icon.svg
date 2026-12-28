@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="ImProc">
+  <!-- Three image planes of a stack, the front one with a scale bar and a check mark: read, converted, verified. -->
+  <rect width="512" height="512" rx="96" fill="#0f2f2b"/>
+  <g stroke="#0f2f2b" stroke-width="10">
+    <rect x="172" y="84" width="256" height="256" rx="22" fill="#2f6f63"/>
+    <rect x="128" y="128" width="256" height="256" rx="22" fill="#5fb39f"/>
+    <rect x="84" y="172" width="256" height="256" rx="22" fill="#eef7f4"/>
+  </g>
+  <path d="M140 292 l48 48 l98 -106" fill="none" stroke="#1c7a66" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="222" y="386" width="92" height="14" fill="#0f2f2b"/>
+</svg>

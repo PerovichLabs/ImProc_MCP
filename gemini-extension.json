@@ -1,0 +1,31 @@
+{
+  "name": "improc",
+  "version": "0.1.0",
+  "description": "Convert microscope vendor files to verified OME-TIFF with ImProc on your own computer, and read the records of a run.",
+  "mcpServers": {
+    "improc": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory", "${extensionPath}${/}plugins${/}improc",
+        "--project", "${extensionPath}${/}plugins${/}improc",
+        "--frozen", "--isolated", "--no-dev", "--no-build", "--no-config", "--no-python-downloads",
+        "${extensionPath}${/}plugins${/}improc${/}server.py"
+      ]
+    }
+  },
+  "settings": [
+    {
+      "name": "ImProc environment folder",
+      "description": "Folder of the conda environment that has ImProc, for example C:\\Users\\you\\miniforge3\\envs\\lmproc. On Windows it holds python.exe.",
+      "envVar": "IMPROC_PLUGIN_ENVIRONMENT",
+      "sensitive": false
+    },
+    {
+      "name": "Folders ImProc may read and write",
+      "description": "Full paths of the folders with your microscope files and for the results. Separate them with ; on Windows and : elsewhere. Every other path is refused.",
+      "envVar": "IMPROC_PLUGIN_FOLDERS",
+      "sensitive": false
+    }
+  ]
+}
