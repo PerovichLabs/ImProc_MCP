@@ -11,6 +11,7 @@ folders, so every later test also reads what an earlier server left. The last te
 Every statement about a conversion is taken from what ImProc wrote: its exit code and its conversion records.
 """
 import ast
+import csv
 import datetime as dt
 import json
 import os
@@ -598,6 +599,74 @@ def test_a_copy_that_states_another_pixel_size(tmp_path):
         assert job["other_pixel_sizes"]["series_total"] == 1 and "ANOTHER PIXEL SIZE IN A COPY" in job["exit_code_meaning"]
         assert "0.02 um" in job["other_pixel_sizes"]["series"][0]["duplicate_check"]
 
+
+
+def read_from_disk(work_dir):
+    """The status of each series that the catalogue marks to convert, from its record and its OME-TIFF, without the server's code."""
+    found = {}
+    with open(os.path.join(work_dir, "catalog_series.csv"), encoding="utf-8-sig", newline="") as fh:
+        for row in csv.DictReader(fh):
+            if row["action"] == "convert":
+                record = row["out_tif"].replace("/tif/", "/meta/").replace(".ome.tif", ".conversion.json")
+                status = "NO_RECORD"
+                if os.path.exists(record):
+                    with open(record, encoding="utf8") as text:
+                        status = json.load(text)["status"]
+                    if status == "ok" and not os.path.exists(row["out_tif"]):
+                        status = "OUTPUT_MISSING"
+                found[row["out_base"]] = status
+    return found
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the reading of the disk splits the paths at /")
+def test_a_history_of_damaged_removed_and_repeated_files(tmp_path):
+    """A small fixed part of a trial with random jobs. After each run the counts of the answer are those of the disk, and a plain
+    success is one: every source file that is there has its image."""
+    archive = Real(tmp_path, "one.czi")
+    path = {name: os.path.join(archive.data, name) for name in ("one.czi", "two.czi", "copy.czi", "broken.czi")}
+    made_up_czi.write(path["two.czi"], slope=3)
+    shutil.copy(path["one.czi"], path["copy.czi"])
+    with open(path["broken.czi"], "wb") as fh:
+        fh.write(b"this is no image\n" * 9)
+
+    async def work(call):
+        await call("improc_new_config", config_file=archive.config, sources=[archive.data], output_root=archive.out, timezone="Etc/UTC")
+
+        async def run(steps, plain_success, code=0, **options):
+            job = await ended(call, await call("improc_convert", config_file=archive.config, steps=steps, wait_seconds=50, **options))
+            assert (job["exit_code"], job["plain_success"]) == (code, plain_success), job["exit_code_meaning"]
+            await same()
+            return job
+
+        async def same():
+            disk = read_from_disk(os.path.join(archive.out, "_pipeline"))
+            answer = await call("improc_read_records", config_file=archive.config, what="series_status")
+            assert {entry["out_base"]: entry["status"] for entry in answer["series"]} == disk
+            counts = (await call("improc_read_records", config_file=archive.config))["series"]
+            assert counts["verified_ok"] == list(disk.values()).count("ok")
+            assert sum(counts["by_status"].values()) == counts["to_convert"] == len(disk)
+            return disk
+
+        first = await run("catalog,convert", False, code=1)
+        if first["improc_version"] not in RIGHT:
+            return False
+        assert first["series"]["verified_ok"] == 2 and first["unreadable_source_files"]["source_files_total"] == 1
+        # exit code 0, for this step had nothing to do with the broken file: it has no image all the same
+        again = await run("convert", False)
+        assert "LACKS PART OF THE SOURCES: 1 source file(s) that could not be opened" in again["exit_code_meaning"]
+        os.remove(path["broken.czi"])
+        await run("catalog,convert", True)
+        entry = (await call("improc_read_records", config_file=archive.config, what="series_status"))["series"][0]
+        os.remove(entry["ome_tiff"])
+        assert sorted((await same()).values()) == ["OUTPUT_MISSING", "ok"]
+        await run("catalog,convert", True)
+        made_up_czi.write(path["broken.czi"], slope=5)                      # the file, copied again
+        last = await run("catalog,convert,report", True, jobs=2)
+        assert last["series"]["verified_ok"] == last["series"]["to_convert"] == 3
+        return True
+
+    if not archive.talk(work):
+        pytest.skip("the runs of an earlier version are no plain success anyway")
 
 
 @pytest.mark.skipif(not EARLIER, reason="IMPROC_MCP_REAL_EARLIER is not set: no earlier ImProc to upgrade from")
