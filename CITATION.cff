@@ -19,7 +19,7 @@ authors:
     orcid: "https://orcid.org/0009-0002-2767-9060"
 repository-code: "https://github.com/PerovichLabs/ImProc_MCP"
 license: Apache-2.0
-version: "0.1.0"
+version: "0.1.1"
 # No date-released: the release page has the date, so nothing is changed on the day of the release.
 abstract: >-
   A local Model Context Protocol (stdio) server for ImProc. It lets an MCP client check microscope vendor files,

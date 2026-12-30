@@ -1,0 +1,29 @@
+# ImProc MCP server 0.1.1: what changed since 0.1.0
+
+This file is written while 0.1.1 is prepared. It is not released. The server is
+for ImProc 1.4.1, as 0.1.0 is, and
+[RELEASE_NOTES_0.1.0.md](RELEASE_NOTES_0.1.0.md) still holds for everything that
+is not named here.
+
+## Changes to the answers
+
+- `improc_environment` and the answer about a run of `improc_convert` that has
+  ended with exit code 0 or 1 hold `citation`: the reference to ImProc, with the
+  version that is installed or, for a run, the version that the run itself
+  printed. The images that a run kept from an earlier one can be of another
+  version; the answer says so, and that the record of each image names it.
+- A job records the version of the server that started it
+  (`improc_mcp_version`). A job that 0.1.0 started holds none, and the answer
+  then names no version of the server.
+
+No tool, argument, exit code or status changed.
+
+## Tested
+
+With the stand-in for ImProc, and with the real ImProc 1.4.1 on Linux
+(`tests/`). Continuous integration runs both on Linux and Windows.
+
+## Not tested
+
+- On a workstation. The code of 0.1.0 was; see its release notes, point 10.
+- What the release notes of 0.1.0 name under "Not tested".

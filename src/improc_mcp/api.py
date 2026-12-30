@@ -361,6 +361,21 @@ REPLACED_SOURCES = (". SOURCE FILES CHANGED: ImProc names images whose source fi
 VERSION_LINE = re.compile(r"(\[[^]]*\] )?lmproc (\d\S*) git ")
 
 
+# How to cite ImProc, as NOTICE, CITATION.cff and README.md say it (tests/test_citation.py compares them). The DOI covers all versions
+CITATION = ("Perovich, R. J. (2026). ImProc: checked, repeatable processing of light- and electron-microscopy image data (Version "
+            "{version}) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24947971")
+CITATION_NOTE = ("the author asks that published work cite ImProc, with the version that made the images, and name {server} as the "
+                 "way ImProc was run. {which}This is a request, not a condition of the licence")
+KEPT_IMAGES = ("Images that this run kept from an earlier one can be of another version: the record of each names it "
+               "(improc_version in improc_read_records what=series_status). ")
+
+
+def citation(version: str, server: str | None, which: str = "") -> dict:
+    """The reference to ImProc of this version. `server`: the version of this server that started the run, None: not recorded."""
+    name = "this server (improc-mcp" + (f" {server})" if server else ")")
+    return {"reference": CITATION.format(version=version), "note": CITATION_NOTE.format(server=name, which=which)}
+
+
 def has_the_fault(version: str) -> bool:
     """Whether this version of ImProc is known to convert some images wrongly with the status ok."""
     number = re.match(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", version)       # "1.4" is 1.4.0, "1.4.1rc1" counts as 1.4.1
@@ -580,7 +595,8 @@ class Api:
                 details.update(run_log=log, run_log_offset=os.path.getsize(log) if os.path.isfile(log) else 0,
                                tables_before=table_stamps(work_dir),
                                manifests_before=manifest_stamps(work_dir, details["output_root"]))
-        job = self.jobs.start(kind, command, details)
+        # the server that answers later can be another version than the one that starts the job
+        job = self.jobs.start(kind, command, {"improc_mcp_version": __version__, **details})
         # the checks above are part of the time that the client waits
         return self.job_result(job["job_id"], wait_seconds=float(wait_seconds) - (time.monotonic() - begun))
 
@@ -736,6 +752,8 @@ class Api:
         if not found:                                   # it ended before it said so, or its console cannot be read just now
             return
         out["improc_version"] = found[0]
+        if job["kind"] == "convert" and job["state"] == FINISHED and job.get("exit_code") in (0, 1):
+            out["citation"] = citation(found[0], job.get("improc_mcp_version"), KEPT_IMAGES)
         if not has_the_fault(found[0]):
             return
         out["improc_version_problem"] = f"this run was made with ImProc {found[0]}. {FAULT_OF_EARLIER_VERSIONS}"
@@ -1137,6 +1155,8 @@ class Api:
                 problems.append(wrong)
         out["ok"] = not problems
         out["problems"] = problems
+        if probe.get("improc_version"):
+            out["citation"] = citation(probe["improc_version"], __version__)
         if not out["java_and_bioformats_present"]:
             out["consequence"] = ("catalogue, conversion and the check of one series need Java and Bio-Formats "
                                   "and end with exit code 2 without them; the check of an output folder against "

@@ -35,7 +35,8 @@ does not protect you from other programs or from other tools that the same clien
 - While a command runs, a small lock file in `work_dir` (`.improc_mcp_job.lock.tmp`), which is removed at its end.
 - A random installation number, which ImProc makes once and keeps in your user configuration folder. ImProc writes it
   into its records (`python -m improc provenance --reset` makes a new one).
-- Its own job records (command, paths, console text, on Windows also the `PATH` that the command was given) in `--state-dir`,
+- Its own job records (the version of this server, command, paths, console text, on Windows also the `PATH` that the
+  command was given) in `--state-dir`,
   by default `~/.improc-mcp/jobs`. This folder lies outside the roots. It is never emptied by the server; you can delete the folders of old jobs.
 
 ImProc opens source files for reading only, and it refuses an `output_root` that lies inside a source folder. If the

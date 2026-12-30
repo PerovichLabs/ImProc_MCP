@@ -3,7 +3,7 @@
   "name": "io.github.PerovichLabs/improc-mcp",
   "title": "ImProc MCP",
   "description": "Microscope vendor files to verified OME-TIFF with ImProc. Needs ImProc's conda environment (Java).",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "websiteUrl": "https://github.com/PerovichLabs/ImProc_MCP#install",
   "repository": {
     "url": "https://github.com/PerovichLabs/ImProc_MCP",
@@ -14,7 +14,7 @@
     {
       "registryType": "pypi",
       "identifier": "improc-mcp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

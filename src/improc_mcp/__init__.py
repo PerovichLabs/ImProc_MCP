@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """improc_mcp -- a Model Context Protocol server that runs ImProc through its command line."""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 # The version of ImProc this server is for. The server runs whatever ImProc is installed beside it and refuses
 # none; improc_environment answers ok: false for every other version and says why.

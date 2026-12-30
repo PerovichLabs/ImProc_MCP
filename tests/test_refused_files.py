@@ -124,6 +124,7 @@ def test_lines_that_stay_refused_do_not_take_the_answer_away(site, monkeypatch, 
         assert "ImProc says: exit code 1: " in known and "ImProc says" not in said
         assert known.split(". ImProc says: ")[0] == said.split(". SOURCE INCOMPLETE: ")[0]
         assert before.pop("improc_version") == "1.4.1" and "improc_version" not in asked
+        assert "(Version 1.4.1)" in before.pop("citation")["reference"] and "citation" not in asked        # it names the version
     assert asked == before
     os.remove(os.path.join(site.work, "run.log"))
     asked = site.api.job_status(run["job_id"])
