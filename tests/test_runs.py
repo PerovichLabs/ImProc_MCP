@@ -179,6 +179,15 @@ def test_long_run_does_not_block_and_can_be_cancelled_and_resumed(site):
     assert sum("verified before" in line for line in again["run_log_tail"]) == done_before
 
 
+def test_a_run_that_is_stopped_with_steps_after_convert(site):
+    """What render and analyse had not finished is no failed conversion: the answer says what is to be run again."""
+    site.source("a", ["s1", "s2"])
+    site.configure(fake_sleep=3)
+    run = site.api.convert(site.config, "catalog,convert,render", wait_seconds=0)
+    end = site.api.cancel_job(run["job_id"])
+    assert end["state"] == "cancelled" and "stop during render or analyse leaves the converted images" in end["exit_code_meaning"]
+
+
 def test_lost_job_is_failed(site):
     folder = os.path.join(site.state, "20000101-000000-abcdef")
     os.makedirs(folder)

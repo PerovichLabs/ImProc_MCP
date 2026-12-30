@@ -26,6 +26,15 @@ is not named here.
   files under `other_pixel_sizes` and `recordings_in_doubt`, found in the tables
   of the catalogue, and `plain_success` is false after every run on it.
 
+- The answer of `improc_qa` with exit code 0 now says what that check does not
+  notice: a source file that is gone or cut short since the run, and a missing
+  table beside a figure, in `meta/` or in the work folder.
+- A line that begins with `WARNING:` in the output of a check, such as that the
+  table of hashes cannot be read, is given under `warnings`. 0.1.0 left it in
+  `console_tail` only.
+- When a run is stopped during `render` or `analyse`, the answer says that the
+  converted images stay and that these steps have to be run again.
+
 No tool, argument, exit code or status changed.
 
 ## Tested

@@ -356,7 +356,7 @@ Passed through from ImProc, with the meaning as text in `exit_code_meaning`.
 | `improc_check_sources` | no file was found incomplete (marked files, lines `WARNING`, and files counted as `not checked`, do not change the code) | a file is incomplete or not readable, a folder could not be listed, or no vendor file was found | nothing was checked |
 | `improc_verify_output` | every listed data file matches and none is missing (a changed log, `run_config.used.yaml` or `source_hashes.csv` is only named in the console lines, unless it is empty; before ImProc 1.4.1 so was every other run record, such as a `conversion.json`, and so is now one that a later run wrote again, where the manifest of an earlier run is checked in full; an OME-TIFF that no manifest lists is named in the answer, see below) | a file differs or is missing (for a replaced file the line says where it was moved to); since 1.4.1 also when the manifest of an earlier run in a folder `_superseded` is gone and files are left that no other manifest lists | nothing was checked, or the check ended early at a manifest or file that cannot be read |
 | `improc_verify_series` | verified; lines `WARNING`, `NOT CHECKED`, `NOT CONFIRMED` or `not compared` below it (since 1.4.1, about channel names since 1.4.0) can limit this: the answer holds them under `warnings` | not verified: the pixels, or only metadata such as channel names (the lines `FAIL` say which), or the OME-TIFF could not be read to its end | nothing was verified, for example because a file cannot be read (also an OME-TIFF that is cut very short), or because the source file is incomplete or a second reader finds other pixels in it (since 1.4.1) |
-| `improc_qa` | every series in scope converted and analysed (what the catalogue holds back or leaves out is not in scope; it does not say that an image made by an earlier version is right; figures or tables that an earlier version can have made wrongly, or with another display range than `render` uses now, count as analysed when they cannot be made again, for example without the `.lif`: at most the column `reason` of `reports/qa_series_status.csv` says so) | at least one was not, or its OME-TIFF is gone (since 1.4.0) or, since 1.4.1, has another number of bytes than its record says or a pixel size that an earlier version got wrong, or its source file was changed since the conversion; or its analysis is not of the present image or has figures or tables that an earlier version can have made wrongly (since 1.4.0), or image panels of another display range or group than `render` uses now, or was refused by the last run of `analyse` (since 1.4.1); a PNG that `render` made is gone or empty, `render` failed for an image, or a `png` folder holds a PNG with the name of a series in scope that no table of `render` names (since 1.4.1); the scope is empty, a table of the steps `render` or `analyse` is not there, or the archive was copied or moved (since 1.4.1), and nothing was checked; or only the manifest of the check could not be written (since 1.4.0) | nothing was checked |
+| `improc_qa` | every series in scope converted and analysed (what the catalogue holds back or leaves out is not in scope; it does not say that an image made by an earlier version is right; figures or tables that an earlier version can have made wrongly, or with another display range than `render` uses now, count as analysed when they cannot be made again, for example without the `.lif`: at most the column `reason` of `reports/qa_series_status.csv` says so; a source file that is gone or cut short, and a missing table beside a figure, are not noticed, see below) | at least one was not, or its OME-TIFF is gone (since 1.4.0) or, since 1.4.1, has another number of bytes than its record says or a pixel size that an earlier version got wrong, or its source file was changed since the conversion; or its analysis is not of the present image or has figures or tables that an earlier version can have made wrongly (since 1.4.0), or image panels of another display range or group than `render` uses now, or was refused by the last run of `analyse` (since 1.4.1); a PNG that `render` made is gone or empty, `render` failed for an image, or a `png` folder holds a PNG with the name of a series in scope that no table of `render` names (since 1.4.1); the scope is empty, a table of the steps `render` or `analyse` is not there, or the archive was copied or moved (since 1.4.1), and nothing was checked; or only the manifest of the check could not be written (since 1.4.0) | nothing was checked |
 
 A run that is stopped with Ctrl+C ends with exit code 130 and is failed. One that the operating system ended is failed too, with
 another number, and `exit_code_meaning` then begins with one of these words, followed by the number and what it means:
@@ -379,6 +379,12 @@ operating system ended, the answer says that this is not a result.
 there, or that an analysis is of the present image. Since version 1.4.0 it looks at that too, but 1.4.0 does not see that an
 OME-TIFF was cut short, that a source file was changed or that a PNG of `render` is gone or empty, and in an archive that was copied
 after the step `catalog` it checks the original. No version compares the bytes of an OME-TIFF: `improc_verify_output` does.
+
+Exit code 0 of `improc_qa` also does not say that every source file is still there and whole, or that every table is there. Tried with
+ImProc 1.4.1: when a source file was taken away or cut short after the run, or a table beside a figure (such as
+`<base>__ch00_intensity.csv`, `__t_profile.csv` or `__spectral_windows.csv`), the `original_metadata.json` of an image or a table of
+the catalogue was deleted, the exit code stayed 0. `improc_verify_output` names a file of the output that is gone, and
+`improc_check_sources` a source file that is cut short.
 
 With exit code 1 ImProc says in its last line which steps failed. `exit_code_meaning` repeats that line behind `ImProc says:`, and
 before it the line `STOPPED:` when ImProc refused the run or a step of it. That line says why, and what to do. Examples:
@@ -742,10 +748,11 @@ Not tested, unless the page of the release says otherwise:
   client, and its answer says so);
 - Windows with `LongPathsEnabled` = 0 and paths over 260 characters;
 - macOS;
-- the conversion of a real `.ims` file, and real `.oif` files at all;
+- real `.oif` files at all, and real `.ims` files beyond two public ones on Linux;
 - the steps `render` and `analyse`, beyond one lifetime file on Linux and Windows, six runs of 7 series on a workstation
   (one started with the `PATH` of the activated environment, five with nothing activated), and the same series, one small file and
-  made-up ones on Linux; `improc_qa` after them, beyond the lifetime file, the small file and the made-up ones;
+  made-up ones on Linux, and 12 series of public files in five formats on Linux; `improc_qa` after them, beyond the lifetime
+  file, the small file, the made-up ones and these 12 series;
 - a conversion from a configuration that holds paths in the `\\?\` form.
 
 ## Citation
