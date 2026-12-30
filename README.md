@@ -489,7 +489,8 @@ no reason for `plain_success: false`. `what=overview` also names under `ome_tiff
 that the present catalogue does not list, for example of a source file that was moved away.
 
 Give each configuration an `output_root` of its own. Two that share one can give their images the same name, and the later run then puts
-its image in the place of the earlier one. The series of the first configuration then has the status `RECORD_OF_ANOTHER_SOURCE`.
+its image in the place of the earlier one. The series of the first configuration then has the status `RECORD_OF_ANOTHER_SOURCE`,
+and the answer about the later run names the images that it replaced under `replaced_images_of_other_sources`, with `plain_success: false`.
 
 `plain_success` is true only for exit code 0 without all of the following: a copy that states another pixel size, or of which the pixel
 size was not compared, or a recording in

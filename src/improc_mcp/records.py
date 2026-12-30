@@ -481,6 +481,35 @@ def another_file(recorded, now, roots) -> bool:
 
 _COMPARED = {}
 
+
+def replaced_other_sources(entries: list, begin: float, end: float, roots) -> list:
+    """The images that were moved to _superseded between two times to make room for those of `entries`, and that were made of another source
+    file of the same name which is still there: as a rule the image of another configuration with the same output_root. The name of a file in
+    _superseded begins with the UTC time at which it was moved there (<time>[_number]__<name>)."""
+    names, found = {}, []
+    for e in entries:
+        folder = os.path.join(os.path.dirname(e.get("record") or ""), SUPERSEDED_DIR)
+        if folder not in names:
+            names[folder] = {}
+            try:
+                for name in os.listdir(folder) if e.get("record") and roots.contains(folder) else ():
+                    moved = re.match(r"(\d{8}T\d{6})Z(?:_[^_]+)?__(.+)$", name)
+                    if moved and int(begin) <= dt.datetime.strptime(moved[1] + "+0000", "%Y%m%dT%H%M%S%z").timestamp() <= end + 1:
+                        names[folder].setdefault(moved[2], []).append(name)
+            except (OSError, ValueError):
+                pass                                    # nothing is known then, and nothing is said
+        for name in sorted(names[folder].get(os.path.basename(e.get("record") or ""), ())):
+            try:
+                with open(os.path.join(folder, name), encoding="utf8") as fh:
+                    source = json.load(fh).get("source")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(source, str) and another_file(source, e.get("source"), roots):
+                found.append({"out_base": e.get("out_base"), "source": e.get("source"), "replaced_image_of": source})
+                break
+    return found
+
+
 # What series_status needs of each conversion record, kept while the file stays as it is: a status call during a run
 # of thousands of series then opens only the records that are new. {path: ((time, size), entry, source and series)}
 _READ = {}

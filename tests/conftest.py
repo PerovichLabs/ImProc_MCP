@@ -61,9 +61,9 @@ class Site:
 # what an answer can hold beside exit code 0 that makes plain_success false. "warnings" is no such key, for some of its lines
 # count for nothing or stand under source_check too: test_improc_140.py says when they count
 REASONS = ("series_without_a_date", "source_files_without_pixel_data", "source_files_taken_for_thumbnails",
-           "series_with_too_long_paths", "folders_not_read", "improc_version_problem")
+           "series_with_too_long_paths", "folders_not_read", "improc_version_problem", "replaced_images_of_other_sources")
 # how the reasons begin that have no key of their own, or one that can hold other things as well
-BEGINNINGS = (r"OUTPUT NOT THERE NOW: ", r"(ANOTHER PIXEL SIZE IN A|PIXEL SIZE OF A|OTHER CHANNELS IN A) COPY", r"LEFT OUT BY THE CATALOGUE, ", r"OUTPUT (MISSING|CHANGED): of ", r"SOURCE FILES CHANGED: when ", r"ImProc gave \d+ warning",
+BEGINNINGS = (r"IMAGES OF OTHER SOURCE FILES REPLACED: ", r"OUTPUT NOT THERE NOW: ", r"(ANOTHER PIXEL SIZE IN A|PIXEL SIZE OF A|OTHER CHANNELS IN A) COPY", r"LEFT OUT BY THE CATALOGUE, ", r"OUTPUT (MISSING|CHANGED): of ", r"SOURCE FILES CHANGED: when ", r"ImProc gave \d+ warning",
               r"(ImProc left out series of this run, because it counts them as not converted or not verified|"
               r"(at least )?\d+ series( that this run selected)? have no verified OME-TIFF) \(see ",
               r"THE EARLIER CATALOGUE THAT THIS RUN USED LACKS ",

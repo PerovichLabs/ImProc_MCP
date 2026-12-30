@@ -6,6 +6,7 @@ import os
 import pytest
 
 from improc_mcp import IMPROC_VERSIONS, records
+from improc_mcp.api import LINK_LINE
 
 WAIT = 50
 
@@ -95,6 +96,55 @@ def test_a_link_that_the_check_of_source_files_does_not_follow(site, monkeypatch
         after = site.api.check_sources([site.data], counts=counts, wait_seconds=WAIT)
         assert after["exit_code"] == 1 and len(after["console_notes"]) == 1
         assert "LINKS NOT FOLLOWED: 1 link(s)" in after["exit_code_meaning"]
+
+
+@pytest.mark.parametrize("line, link", [
+    ("NOT CHECKED /r/a: a link to /s, which is not followed: name that folder too", True),
+    ("NOT CHECKED: a link that is not followed or leads to nothing", True),
+    ("NOT CHECKED /r/a.czi: the file cannot be read", False), ("NOT CHECKED: no vendor file found", False)])
+def test_which_lines_are_about_links(line, link):
+    assert bool(LINK_LINE.match(line)) is link
+
+
+def test_only_the_notes_of_the_check_of_a_run_are_given_as_notes(site, monkeypatch):
+    site.source("a", ["s1"])
+    site.configure()
+    site.api.convert(site.config, wait_seconds=WAIT)
+    monkeypatch.setenv("FAKE_IMPROC_QA_LINE", "qa_full_run: 1 note of another kind")
+    assert "console_notes" not in site.api.qa(site.config, wait_seconds=WAIT)
+    monkeypatch.setenv("FAKE_IMPROC_QA_LINE", "qa_full_run: note: 1 source file(s) are not where they were converted from")
+    assert len(site.api.qa(site.config, wait_seconds=WAIT)["console_notes"]) == 1
+
+
+def test_the_last_line_of_improc_is_the_reason_of_exit_code_2(site, monkeypatch):
+    """ImProc can print other lines of its own before the one with which it stops."""
+    site.source("a", ["s1"])
+    site.configure()
+    tail = site.api.jobs.console_tail
+    monkeypatch.setattr(site.api.jobs, "console_tail", lambda *args: ["lmproc: a line before", *tail(*args)])
+    said = site.api.convert(site.config, match="(", wait_seconds=WAIT)["exit_code_meaning"]
+    assert "ImProc says: lmproc: --match '('" in said and "a line before" not in said
+
+
+def test_images_of_another_source_file_that_were_replaced(tmp_path):
+    from improc_mcp.roots import Roots
+    roots, meta = Roots([str(tmp_path)]), tmp_path / "out" / "meta"
+    (meta / "_superseded").mkdir(parents=True)
+    one, two = tmp_path / "one.czi", tmp_path / "two.czi"
+    one.write_bytes(b"one")
+    two.write_bytes(b"another")
+    entry = {"record": str(meta / "a.conversion.json"), "source": str(two), "out_base": "a"}
+    begin = 1767225600                                           # 2026-01-01T00:00:00Z
+    aside = meta / "_superseded" / "20260101T000005Z_2__a.conversion.json"
+    aside.write_text(json.dumps({"source": str(one)}), encoding="utf8")
+    assert records.replaced_other_sources([entry], begin, begin + 60, roots) == [
+        {"out_base": "a", "source": str(two), "replaced_image_of": str(one)}]
+    assert records.replaced_other_sources([entry], begin + 30, begin + 60, roots) == []           # moved by an earlier run
+    assert records.replaced_other_sources([entry], begin - 60, begin, roots) == []                # by a later one
+    two.write_bytes(b"one")                                                                        # a copy: the same image
+    assert records.replaced_other_sources([entry], begin, begin + 60, roots) == []
+    aside.write_text("no json", encoding="utf8")
+    assert records.replaced_other_sources([entry], begin, begin + 60, roots) == []
 
 
 def test_exit_code_2_comes_with_the_reason_of_improc(site):

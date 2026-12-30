@@ -288,6 +288,10 @@ DOUBTS["other_channels"] = ("OTHER CHANNELS IN A COPY: for {n} series the catalo
 NOT_THERE_NOW = NOT_PLAIN + ("OUTPUT NOT THERE NOW: {n} series of this run have no verified OME-TIFF now (see series), although the run ended with "
                              "exit code 0. The output folder can be moved, renamed or not connected, or a run with another "
                              "configuration and the same output_root put other images in their place")
+OTHERS_TEXT = ("images of other source files with the same output name, which lay in this output_root and are in folders _superseded now. As a "
+               "rule they belong to another configuration that has the same output_root. When both are wanted, put both source folders into "
+               "the sources of one configuration, or give each configuration an output_root of its own, and convert the replaced ones again")
+OTHERS = NOT_PLAIN + "IMAGES OF OTHER SOURCE FILES REPLACED: {n} (see replaced_images_of_other_sources)"
 PICTURES_ASIDE = (". PICTURES MOVED ASIDE: pictures and tables of images that were converted again lie in _superseded now. The steps "
                   "render and analyse make new ones, and report writes the tables again")
 NO_BAR_TEXT = ("PNGs that render made without a scale bar; reason says why, for example that no pixel size is known. The exit code does not count "
@@ -1238,7 +1242,13 @@ class Api:
                     pass
                 if gone:
                     out["exit_code_meaning"] += NOT_THERE_NOW.format(n=gone)
-            wrong = bool(check or faults or left or replaced or gone)
+            others = []
+            if converts and state == FINISHED and out["ok"] and not stale and ended:
+                others = records.replaced_other_sources(mine, since[0], ended, self.roots)
+                if others:
+                    out["replaced_images_of_other_sources"] = {"meaning": OTHERS_TEXT, "series_total": len(others), "series": others[:20]}
+                    out["exit_code_meaning"] += OTHERS.format(n=len(others))
+            wrong = bool(check or faults or left or replaced or gone or others)
             if converts and state == FINISHED and self._said(job, "of the earlier conversion of "):
                 out["exit_code_meaning"] += PICTURES_ASIDE
             if "render" in steps and state == FINISHED and code in (0, 1) and not stale:

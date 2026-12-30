@@ -662,8 +662,9 @@ def test_two_configurations_with_one_output_root(tmp_path):
     if first["improc_version"] not in RIGHT:
         pytest.skip("a run of an earlier version on such an image is no plain success anyway")
     assert plain(first), first["exit_code_meaning"]
-    # an ImProc after 1.4.2 says itself that the second run puts its image in the place of the first
-    assert plain(second) or "two source files have this output name" in second["warnings"]["lines"][0], second["exit_code_meaning"]
+    # an ImProc after 1.4.2 has a warning of its own for it as well
+    assert second["ok"] is True and second["plain_success"] is False and "SOURCE FILES REPLACED: 1 " in second["exit_code_meaning"]
+    assert second["replaced_images_of_other_sources"]["series"][0]["replaced_image_of"] == os.path.join(archive.data, "one.czi")
     assert now["plain_success"] is False and "OUTPUT NOT THERE NOW: 1 series" in now["exit_code_meaning"]
     assert [e["status"] for e in status["series"]] == ["RECORD_OF_ANOTHER_SOURCE"]
 

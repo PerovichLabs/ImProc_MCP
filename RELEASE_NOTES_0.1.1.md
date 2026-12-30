@@ -38,7 +38,8 @@ is not named here.
   output folder was moved. Before, only a missing file beside its record counted.
 - Two configurations with one `output_root` can replace each other's images. A
   record of another source file of the same name no longer counts as the image of
-  the series.
+  the series, and the run that replaced it says so
+  (`replaced_images_of_other_sources`).
 - `what=conversion_log` and `what=report_table` say when that table was written and
   how many conversion records are newer. The pixel sizes in it can be out of date.
 - After `render` the answer names the pictures without a scale bar
