@@ -503,6 +503,38 @@ def test_render_and_analyse(lifetime):
     assert qa["exit_code"] == 0 and qa["ok"] is True, qa["exit_code_meaning"]
 
 
+def test_what_the_check_of_a_full_run_does_not_notice(tmp_path):
+    """The answer about exit code 0 names these: a table beside a figure and a source file that are gone. When ImProc finds them one
+    day, this test fails and the sentence is to be changed."""
+    small = Real(tmp_path)
+
+    async def work(call):
+        await call("improc_new_config", config_file=small.config, sources=[small.data], output_root=small.out, timezone="Etc/UTC")
+        run = await ended(call, await call("improc_convert", config_file=small.config, steps="catalog,convert,render,analyse",
+                                           wait_seconds=50))
+        assert run["exit_code"] == 0, run["exit_code_meaning"]
+        made = [os.path.join(folder, name) for folder, _, names in os.walk(small.out) for name in names
+                if os.path.basename(folder) in ("analysis", "png")]
+        gone = [next(p for p in made if p.endswith("_intensity.csv")),                     # not noticed
+                next(p for p in made if p.endswith("_intensity.png")), next(p for p in made if "/png/" in p.replace(os.sep, "/")),
+                *(os.path.join(folder, name) for folder, _, names in os.walk(small.data) for name in names)]     # the source
+        seen = []
+        for path in gone:
+            os.rename(path, path + "_kept")
+            seen.append((await ended(call, await call("improc_qa", config_file=small.config, wait_seconds=50)),
+                         await ended(call, await call("improc_verify_output", target=small.out, wait_seconds=50))))
+            os.rename(path + "_kept", path)
+        return seen, run
+
+    (table, figure, png, *source), run = small.talk(work)
+    if run["improc_version"] not in RIGHT:
+        pytest.skip("1.4.0 does not miss a PNG of render, 1.3.1 no figure either")
+    assert [qa["exit_code"] for qa, _ in (table, figure, png)] == [0, 1, 1], [qa["exit_code_meaning"] for qa, _ in (table, figure, png)]
+    assert [check["exit_code"] for _, check in (table, figure, png)] == [1, 1, 1]
+    assert source and all(qa["exit_code"] == 0 for qa, _ in source)
+    assert "improc_verify_output names such a file" in table[0]["exit_code_meaning"]
+
+
 def test_analyse_of_a_series_that_was_never_converted(tmp_path):
     """Every version ends with exit code 0. ImProc 1.4.0 and later give a warning, 1.3.1 says nothing of the series: the server finds it
     by the same selection as ImProc."""

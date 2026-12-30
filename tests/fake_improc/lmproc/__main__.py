@@ -666,10 +666,11 @@ def verify(argv):
         json.dump({"status": "ok" if same else "FAILED_VERIFICATION"}, fh)
     if os.environ.get("FAKE_IMPROC_JAR", "tested") != "tested":
         print("lmproc verify: WARNING: this run reads the files with Bio-Formats 8.0.0 (x). This version of ImProc was tested with 9.0.0", file=sys.stderr)
-    print(("VERIFIED: " if same else "NOT VERIFIED: ") + args.ome_tiff)
+    alone = os.environ.get("FAKE_IMPROC_ALONE")                     # "0", or "1": and its manifest could not be written
+    print(("NOT VERIFIED: " if not same else "VERIFIED AGAINST BIO-FORMATS ALONE: " if alone else "VERIFIED: ") + args.ome_tiff)
     for line in filter(None, os.environ.get("FAKE_IMPROC_VERIFY_LINES", "").split("|")):      # as 1.4.1 prints below its result
         print("  " + line)
-    return 0 if same else 1
+    return 0 if same and alone != "1" else 1
 
 
 def end(work, failures):

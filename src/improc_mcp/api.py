@@ -93,7 +93,11 @@ QA_CODES = {
        "ImProc 1.4.0 does not see that an OME-TIFF was cut short (what=series_status names it with every version: "
        "OUTPUT_CHANGED), that a source file was changed or that a PNG of render is gone or empty, and in an archive that was "
        "copied after the step catalog it checks the original. ImProc 1.3.1 reads only the status in the records: it does not "
-       "see either that an OME-TIFF or a figure is gone, or that the analysis is of an earlier image",
+       "see either that an OME-TIFF or a figure is gone, or that the analysis is of an earlier image. With every version this code "
+       "does not say that the source files are there and whole now, nor that each table is there: the check does not miss the tables "
+       "beside the figures (<base>__..._intensity.csv, ..._t_profile.csv, ..._spectral_windows.csv), the files in meta/ other than the "
+       "conversion.json and most tables in work_dir. improc_verify_output names such a file when it is gone, and "
+       "improc_check_sources a source file that is cut short",
     1: "not shown to be complete. (1) At least one series in scope was not converted or not analysed, or its OME-TIFF is gone "
        "(since ImProc 1.4.0) or, since 1.4.1, has another number of bytes than its record says or a pixel size that an earlier "
        "version got wrong, or its source file was changed since the conversion, or its analysis is not complete or (since "
@@ -130,7 +134,9 @@ PIPELINE_KINDS = ("catalog", "convert")
 # How the line begins with which a check of ImProc gives its result (1.3.1 to 1.4.1). Without it exit code 1 is not the code of the
 # check: it is also that of Python and Java for an error, and on Windows that of a process stopped from outside
 RESULT_LINES = {"verify_output": "verify: ", "check_sources": "check_sources: ", "qa": ("qa_full_run: ", '{"scope"'),
-                "verify_series": ("VERIFIED: ", "NOT VERIFIED: ")}
+                "verify_series": ("VERIFIED: ", "NOT VERIFIED: ", "VERIFIED AGAINST BIO-FORMATS ALONE: ")}
+ALONE = (". Verified against the reading of Bio-Formats alone: no second reader has seen the pixels of the source file (the line NOT "
+         "CONFIRMED says why)")
 NO_RESULT = ("the command stopped before its end, with an error of Python or Java or from outside (see console_tail): "
              "this is not a result, and nothing is known about a file that no line before names. improc_environment "
              "says which version of ImProc is installed")
@@ -218,7 +224,7 @@ CHECK_ENDED = (". This is not a result: run the check again. Nothing is known ab
 WARNS = re.compile(r"(\[[^]]*\] )* *(improc: )?WARNING\b|.*\. WARNING: ")
 STEP_WARNS = re.compile(r"(\[[^]]*\] )* *WARNING( [a-z]+)?: ")                # of a whole step, not of one file or series
 # What a check says beside its result, whatever its exit code is (most of it since ImProc 1.4.1)
-CHECK_WARNS = re.compile(r"WARNING |(qa_full_run|lmproc verify): WARNING: |  WARNING the source: |  pixels of the source: NOT CONFIRMED|"
+CHECK_WARNS = re.compile(r"WARNING[ :]|(qa_full_run|lmproc verify): WARNING: |  WARNING the source: |  pixels of the source: NOT CONFIRMED|"
                          r"  pixel size [XYZ].*(: NOT C|; the checked file has none)|  time between time points: NOT C|"
                          r"  [^:]+: (channels .*)?not compared: ")
 CHECK_WARNED = (". {n} line(s) of ImProc limit this result (see warnings): pass them on, with what they say is to be done")
@@ -676,7 +682,10 @@ class Api:
         elif state == CANCELLED:
             out["exit_code_meaning"] = "cancelled on request; failed." + (
                 " This is not a result: nothing is known from it" if kind != "convert" else FORCED_TEXT if forced else
-                " Series that were in work count as failed and are converted again by the next run")
+                " Series that were in work count as failed and are converted again by the next run" + (
+                    ". A stop during render or analyse leaves the converted images as they are; pictures, figures and tables that were "
+                    "not finished then are made by the next run with these steps (improc_qa names the series without them)"
+                    if {"render", "analyse", "analyze"} & {step.strip() for step in str(job.get("steps", "")).split(",")} else ""))
         else:
             out["exit_code_meaning"] = job.get("error", "") + (
                 FORCED_TEXT if forced and not job.get("command_still_runs") else "")
@@ -698,6 +707,8 @@ class Api:
             if said:
                 out["warnings"] = {"lines_total": len(said), "lines": said[:20]}
                 out["exit_code_meaning"] += CHECK_WARNED.format(n=len(said))
+            if code == 0 and any(line.startswith("VERIFIED AGAINST BIO-FORMATS ALONE: ") for line in console or ()):
+                out["exit_code_meaning"] += ALONE
         if kind == "verify_output" and state == FINISHED:
             busy = code in (0, 1) and self._what_was_not_checked(job, out)
             notes = [middle_out(line) for line in console or () if line.startswith(("NOTE: ", "NOT CHECKED: "))]

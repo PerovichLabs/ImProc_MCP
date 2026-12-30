@@ -72,3 +72,11 @@ def test_the_check_of_one_series_passes_the_warning_on(site, monkeypatch):
     one = site.api.verify_series(*args, wait_seconds=WAIT)
     assert one["exit_code"] == 0 and one["warnings"]["lines_total"] == 1 and "Bio-Formats 8.0.0" in one["warnings"]["lines"][0]
     assert "1 line(s) of ImProc limit this result" in one["exit_code_meaning"]
+    monkeypatch.delenv("FAKE_IMPROC_JAR")
+    # no second reader saw the pixels: the first line says it, and it is a result, also when only the manifest is missing
+    monkeypatch.setenv("FAKE_IMPROC_ALONE", "0")
+    one = site.api.verify_series(*args, wait_seconds=WAIT)
+    assert one["exit_code"] == 0 and "against the reading of Bio-Formats alone" in one["exit_code_meaning"]
+    monkeypatch.setenv("FAKE_IMPROC_ALONE", "1")
+    one = site.api.verify_series(*args, wait_seconds=WAIT)
+    assert one["exit_code"] == 1 and "manifest of the check could not be written" in one["exit_code_meaning"].replace("\n", " ")
