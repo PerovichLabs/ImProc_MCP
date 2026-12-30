@@ -633,7 +633,9 @@ def test_an_image_that_is_converted_again_after_the_report(tmp_path):
     first, fresh, again, old, overview = archive.talk(work)
     assert first["exit_code"] == 0 and "PICTURES MOVED ASIDE" not in first["exit_code_meaning"], first["exit_code_meaning"]
     assert "OUT OF DATE" not in fresh["note"] and "OUT OF DATE: 1 conversion record(s)" in old["note"]
-    assert again["exit_code"] == 0 and "PICTURES MOVED ASIDE" in again["exit_code_meaning"], again["exit_code_meaning"]
+    assert again["exit_code"] == 0
+    # an ImProc before 1.4.1 leaves the pictures in their place, without a word: it has no such line
+    assert ("PICTURES MOVED ASIDE" in again["exit_code_meaning"]) is (again["improc_version"] in RIGHT), again["exit_code_meaning"]
     kept = overview["ome_tiffs_not_in_the_catalogue"]
     assert kept["files_total"] == 1 and os.path.basename(kept["files"][0]).startswith("two"), kept
 
