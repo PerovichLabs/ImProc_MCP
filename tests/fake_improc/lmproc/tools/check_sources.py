@@ -22,6 +22,8 @@ def main():
         else:
             print(f"check_sources: not found: {path}", file=sys.stderr)
             return 2
+    links = [os.path.join(d, n) for path in args.paths if os.path.isdir(path) for d, below, _ in os.walk(path) for n in below
+             if os.path.islink(os.path.join(d, n))] if os.environ.get("FAKE_IMPROC_LINKS") else []         # as after ImProc 1.4.2
     if args.out:
         with open(args.out, "w", encoding="utf8") as fh:
             fh.write("path,outcome\n")
@@ -37,9 +39,12 @@ def main():
             print(f"INCOMPLETE {path}: {check['reason']}")
         elif not args.counts and check["warning"]:
             print(f"WARNING {path}: {check['warning']}")
+    for link in links:
+        print("NOT CHECKED" + (": a link that is not followed or leads to nothing" if args.counts else
+                               f" {link}: a link to {os.readlink(link)}, which is not followed: name that folder too"))
     print(f".fake: {len(files)} files: " + ", ".join(f"{n} {k}" for k, n in sorted(counts.items())))
     print(f"check_sources: {len(files)} files, {bad} incomplete or not readable")
-    return 1 if bad else 0
+    return 1 if bad or links else 0
 
 
 if __name__ == "__main__":

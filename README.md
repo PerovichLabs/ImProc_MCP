@@ -494,6 +494,9 @@ since ImProc 1.4.1, the number of series without a date (then `plain_success` is
 or folders that could not be opened or searched, `exit_code_meaning` of a run of `convert` says how many, and `plain_success` is
 `false`; `improc_read_records` (`what=overview`) names all of it.
 
+An ImProc that ends `improc_check_sources` with exit code 1 for a link that it does not follow says so in a line `NOT CHECKED`: the
+answer names these links under `console_notes`. With exit code 2 of a run, `exit_code_meaning` ends with ImProc's own reason.
+
 `improc_check_sources` knows the structure of some formats only. In `.oib` files it looks only for zeros at the end; without them it
 counts these files as `not checked`, which says nothing about them. Before version 1.4.1 it does the same with `.oir` and `.oif`
 files, and ImProc 1.3.1 also with `.ims` files. A `.vsi` without `.ets` files is `incomplete` since version 1.4.1 when it names

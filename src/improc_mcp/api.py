@@ -138,6 +138,10 @@ RESULT_LINES = {"verify_output": "verify: ", "check_sources": "check_sources: ",
 QA_NOTES = ". ImProc notes {n} thing(s) that do not change this code, such as a source file that is not there (see console_notes)"
 ALONE = (". Verified against the reading of Bio-Formats alone: no second reader has seen the pixels of the source file (the line NOT "
          "CONFIRMED says why)")
+# a line of improc_check_sources about a link (after ImProc 1.4.2): it counts as exit code 1 beside files that are all complete
+LINK_LINE = re.compile(r"NOT CHECKED.*: a link (to |that is not followed )")
+LINKS = (". LINKS NOT FOLLOWED: {n} link(s) lead to another folder, which this check does not follow, or to nothing (see console_notes): the "
+         "files there were not looked at. This alone gives exit code 1")
 NO_RESULT = ("the command stopped before its end, with an error of Python or Java or from outside (see console_tail): "
              "this is not a result, and nothing is known about a file that no line before names. improc_environment "
              "says which version of ImProc is installed")
@@ -717,6 +721,11 @@ class Api:
                 out["exit_code_meaning"] += CHECK_WARNED.format(n=len(said))
             if code == 0 and any(line.startswith("VERIFIED AGAINST BIO-FORMATS ALONE: ") for line in console or ()):
                 out["exit_code_meaning"] += ALONE
+        if kind == "check_sources" and state == FINISHED and code == 1:
+            links = [middle_out(line.strip()) for line in self._said(job, "NOT CHECKED") or () if LINK_LINE.match(line)]
+            if links:
+                out["console_notes"] = links[:20]
+                out["exit_code_meaning"] += LINKS.format(n=len(links))
         if kind == "qa" and state == FINISHED:             # after ImProc 1.4.1: what is not there and does not change the exit code
             notes = [middle_out(line) for line in console or () if line.startswith("qa_full_run: note: ")]
             if notes:
@@ -758,6 +767,10 @@ class Api:
                 out["exit_code_meaning"] += ". ImProc says: " + "; ".join(middle_out(s) for s in inside[:3] + stop[-1:] + why[-2:])
             elif self._no_reason(job):
                 out["exit_code_meaning"] = self._no_reason(job) + self._after_a_crash(job, forced)
+        if kind in PIPELINE_KINDS and state == FINISHED and code == 2:         # why, for example that another run uses the work_dir
+            why = [line for line in console or () if line.startswith("lmproc: ")]
+            if why:
+                out["exit_code_meaning"] += ". ImProc says: " + middle_out(why[-1])
         if kind in PIPELINE_KINDS and job.get("work_dir"):
             # a later run can start, or write its tables, while the records and tables are read: once more then, which finds
             # that run. None writes them so often that five times are not enough

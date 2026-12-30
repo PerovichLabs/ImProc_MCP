@@ -80,3 +80,26 @@ def test_the_check_of_one_series_passes_the_warning_on(site, monkeypatch):
     monkeypatch.setenv("FAKE_IMPROC_ALONE", "1")
     one = site.api.verify_series(*args, wait_seconds=WAIT)
     assert one["exit_code"] == 1 and "manifest of the check could not be written" in one["exit_code_meaning"].replace("\n", " ")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a link needs a right that a test on Windows need not have")
+def test_a_link_that_the_check_of_source_files_does_not_follow(site, monkeypatch):
+    """An ImProc after 1.4.2 ends with exit code 1 for it, beside files that are all complete: the answer gives this reason."""
+    site.source("a", ["s1"])
+    os.makedirs(os.path.join(site.root, "elsewhere"))
+    os.symlink(os.path.join(site.root, "elsewhere"), os.path.join(site.data, "link"))
+    before = site.api.check_sources([site.data], wait_seconds=WAIT)
+    assert before["exit_code"] == 0 and "console_notes" not in before
+    monkeypatch.setenv("FAKE_IMPROC_LINKS", "1")
+    for counts in (False, True):
+        after = site.api.check_sources([site.data], counts=counts, wait_seconds=WAIT)
+        assert after["exit_code"] == 1 and len(after["console_notes"]) == 1
+        assert "LINKS NOT FOLLOWED: 1 link(s)" in after["exit_code_meaning"]
+
+
+def test_exit_code_2_comes_with_the_reason_of_improc(site):
+    """For example, after ImProc 1.4.2, that another run works in the same work_dir."""
+    site.source("a", ["s1"])
+    site.configure()
+    run = site.api.convert(site.config, match="(", wait_seconds=WAIT)
+    assert run["exit_code"] == 2 and "ImProc says: lmproc: --match '(' is not a valid regular expression" in run["exit_code_meaning"]
