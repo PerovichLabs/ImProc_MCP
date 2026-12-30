@@ -19,6 +19,11 @@ is not named here.
   in another program, and compared the files all the same, its line is given under
   `warnings`, and it alone no longer makes `plain_success` false.
 
+- When the catalogue of ImProc says that two source files hold the same pixels and
+  state different pixel sizes, the answers name them under `other_pixel_sizes`,
+  and `plain_success` is false after every run on that catalogue. ImProc 1.4.1
+  does not record this.
+
 No tool, argument, exit code or status changed.
 
 ## Tested

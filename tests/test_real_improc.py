@@ -189,7 +189,7 @@ def test_the_words_that_the_server_looks_for(real):
              "output_bytes", "pixel_size_compared_later", records.SOURCE_REFUSED, records.SUSPECT_REFUSED, records.NOT_CONVERTED, records.WRONG_PIXEL_SIZE, records.CUT_PHOTO,
              *records.LOOK_AT, records.NO_DATE, records.TOO_LONG, records.OTHER_PART]
     if env["improc_version"] == PREPARED:              # words that no released version has yet
-        words.append(api.TABLE_NOT_USED[1])
+        words += [api.TABLE_NOT_USED[1], records.OTHER_SIZE, "duplicate_check"]
     assert [w for w in words if not any(w in text for text in texts)] == []
     for pattern in (api.UNDATED, api.STOP_LINE):
         assert any(pattern.match(text.replace("{}", "3")) for text in texts), pattern.pattern

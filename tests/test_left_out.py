@@ -297,3 +297,22 @@ def test_a_record_with_thousands_of_source_files_fits():
     assert part["planes_returned"] > 200 and records.length(part) < records.MAX_ANSWER_CHARS + 1000
     few = {"status": "ok", "source_used_files_sha256": dict(list(files.items())[:30])}
     assert records.short_record(few) == few                        # not cut when it fits
+
+
+def test_a_copy_with_another_pixel_size(site, monkeypatch):
+    """Two files, the same pixels, two pixel sizes: ImProc converts one of them. It warns in the step catalog only, and the image is no
+    better after a run of the other steps."""
+    site.source("a", ["s1", ("s2", "DUPLICATE")])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["plain_success"] is True and "other_pixel_sizes" not in run             # ImProc 1.4.1 does not say it
+    monkeypatch.setenv("FAKE_IMPROC_OTHER_SIZE", "1")
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 0 and run["plain_success"] is False and run["other_pixel_sizes"]["series_total"] == 1
+    assert run["warnings"]["lines_total"] == 1 and run["exit_code_meaning"].count("NOT A PLAIN SUCCESS") == 1
+    for steps in ("convert", "render"):
+        later = site.api.convert(site.config, steps=steps, wait_seconds=WAIT)
+        assert later["exit_code"] == 0 and later["ok"] is True and later["plain_success"] is False and "warnings" not in later
+        assert "ANOTHER PIXEL SIZE IN A COPY: for 1 series" in later["exit_code_meaning"]
+    entry = site.api.read_records(site.config, "overview")["other_pixel_sizes"]["series"][0]
+    assert entry["series"] == "1" and "X 0.2 um here, 0.1 um there" in entry["duplicate_check"]

@@ -1084,6 +1084,19 @@ class Api:
         except records.RecordError as err:
             found = {"not_taken_in_unknown": str(err)}
         out.update(found)
+        # ImProc warns of it in the step catalog only; the image is the same after a run of the other steps
+        try:
+            sizes = records.other_pixel_sizes(work)
+        except records.RecordError:            # said above when it is a table of this job
+            sizes = {}
+        if sizes:
+            out["other_pixel_sizes"] = sizes
+            if out["ok"] and not stale:
+                out["plain_success"] = False
+                if state == FINISHED and "catalog" not in steps:
+                    out["exit_code_meaning"] += NOT_PLAIN + (
+                        f"ANOTHER PIXEL SIZE IN A COPY: for {sizes['series_total']} series the catalogue names another source file with the "
+                        "same pixels and another pixel size (see other_pixel_sizes)")
         # images that are not converted although exit code 0 can stand beside them
         missed = [(n, what, key) for n, what, key in (
             (found.get("series_without_a_date", {}).get("series_total", 0),
@@ -1472,6 +1485,9 @@ class Api:
                 entries = records.series_status(work, self.roots)
                 out["series"] = records.count_status(entries)
                 out.update(by_earlier_version(entries))
+                sizes = records.other_pixel_sizes(work)
+                if sizes:
+                    out["other_pixel_sizes"] = sizes
                 check = records.source_check(work, entries)
                 if check:
                     out["source_check"] = check

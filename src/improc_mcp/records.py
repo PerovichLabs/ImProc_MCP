@@ -171,6 +171,13 @@ SKIPPED_TEXT = ("how many series the catalogue leaves out by a rule (catalog_ser
                 "= a product of an analysis in LAS X, skip:duplicate-series = a series with the same pixels in another file "
                 "stands for it (which can itself be held back or fail), skip:class-not-in-include_classes = left out by "
                 "include_classes in the configuration")
+# in the column duplicate_check of catalog_series.csv, in an ImProc after 1.4.1
+OTHER_SIZE = "same pixels, but another pixel size than "
+OTHER_SIZE_TEXT = ("two source files hold the same pixels and state different pixel sizes. ImProc converts one of the two, with its own "
+                   "size, and leaves the other one out as a copy (catalog_series.csv, column duplicate_check). Nothing in the records "
+                   "tells which size is right: the pixel size and the scale bar of the converted image can be wrong. Compare both with the "
+                   "microscope or its software. When the size of the converted file is the wrong one, name that file in exclude_files and "
+                   "run the steps catalog,convert, then the others")
 BY_RULE = ("other", "derived_tif", "duplicate")       # the classes of catalog_files.csv that ImProc never converts
 FILES_OUT_TEXT = ("how many files the catalogue lists and never converts, by class and by the ending of the name "
                   "(catalog_files.csv, column file_class); the exit code does not count them. other = no file type that ImProc "
@@ -595,6 +602,15 @@ def series_status(work_dir: str, roots) -> list:
         if not entry["verified"]:
             entry.pop("record_warning", None)
     return out
+
+
+def other_pixel_sizes(work_dir: str, shown: int = 20) -> dict:
+    """The series that the present catalogue leaves out as copies although their file states another pixel size than the one that is
+    converted for them; {} when there is none, or when ImProc does not say it (1.4.1 and before)."""
+    rows = [r for r in table_rows(os.path.join(work_dir, "catalog_series.csv")) if OTHER_SIZE in (r.get("duplicate_check") or "")]
+    return {"meaning": OTHER_SIZE_TEXT, "series_total": len(rows),
+            "series": [{"source": r.get("path"), "series": r.get("series"), "duplicate_check": r["duplicate_check"][:1500]}
+                       for r in rows[:shown]]} if rows else {}
 
 
 def not_taken_in(work_dir: str, tables=("catalog_files.csv", "catalog_series.csv", "access_denied.csv"),
