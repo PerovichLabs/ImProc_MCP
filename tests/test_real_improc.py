@@ -179,7 +179,7 @@ def test_the_words_that_the_server_looks_for(real):
     texts = set().union(*map(texts_of, folders))
     begins, parts = "the source file ", ("is incomplete", "cannot be converted as it is")      # put together in lmproc/complete.py
     assert (api.CUT_LINE, api.WHOLE_LINE) == tuple(begins + part for part in parts)
-    words = [begins + "{}: {}", *parts, api.SUSPECT_LINE, "series not converted", api.HEAP_MAY_FAIL, api.TABLE_NOT_WRITTEN, *api.IN_THE_RECORDS, api.OWN_ERROR,
+    words = [begins + "{}: {}", *parts, api.SUSPECT_LINE, "series not converted", api.HEAP_MAY_FAIL, api.TABLE_NOT_USED[0], *api.IN_THE_RECORDS, api.OWN_ERROR,
              api.OWN_STOP, api.EARLIER_RUN, "provenance manifest: ", "NOT rendered because their conversion is not verified",
              "render: no PNG of ", ": not-verified (", "conversion status ", api.REPLACED_LINE, "status {}", "WARNING convert: ",
              "qa_full_run: WARNING: ", "  WARNING the source: ", "  pixels of the source: NOT CONFIRMED", "; the checked file has none",
@@ -188,6 +188,8 @@ def test_the_words_that_the_server_looks_for(real):
              records.NO_SERIES, records.THUMBNAIL, *records.WITHOUT_PIXELS, *records.PHOTOS, records.OWN_OUTPUT, records.OTHER_SOURCE, *records.OUTPUT_FAULTS,
              "output_bytes", "pixel_size_compared_later", records.SOURCE_REFUSED, records.SUSPECT_REFUSED, records.NOT_CONVERTED, records.WRONG_PIXEL_SIZE, records.CUT_PHOTO,
              *records.LOOK_AT, records.NO_DATE, records.TOO_LONG, records.OTHER_PART]
+    if env["improc_version"] == PREPARED:              # words that no released version has yet
+        words.append(api.TABLE_NOT_USED[1])
     assert [w for w in words if not any(w in text for text in texts)] == []
     for pattern in (api.UNDATED, api.STOP_LINE):
         assert any(pattern.match(text.replace("{}", "3")) for text in texts), pattern.pattern

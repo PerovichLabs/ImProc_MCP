@@ -467,10 +467,11 @@ def test_a_warning_about_the_java_heap_that_did_not_come_true(site):
     assert "NOT A PLAIN SUCCESS" not in run["exit_code_meaning"]
 
 
-def test_a_table_of_hashes_that_could_not_be_written(site):
+@pytest.mark.parametrize("said", api.TABLE_NOT_USED)
+def test_a_table_of_hashes_that_could_not_be_used(site, said):
     """ImProc names it, and it changes no image: the line is given, and the run is a plain success all the same."""
     site.source("a", ["s1"])
-    table = f"content_hashes.csv cannot be written (PermissionError). {api.TABLE_NOT_WRITTEN}"
+    table = f"content_hashes.csv cannot be used (PermissionError). {said}"
     site.configure(fake_warnings=[table])
     run = site.api.convert(site.config, wait_seconds=WAIT)
     assert run["warnings"]["lines"] == ["WARNING convert: " + table] and run["plain_success"] is True

@@ -223,8 +223,10 @@ CHECK_WARNS = re.compile(r"WARNING |qa_full_run: WARNING: |  WARNING the source:
                          r"  [^:]+: (channels .*)?not compared: ")
 CHECK_WARNED = (". {n} line(s) of ImProc limit this result (see warnings): pass them on, with what they say is to be done")
 HEAP_MAY_FAIL = "Series of this file may fail with java.lang.OutOfMemoryError"      # none did, if the exit code is 0
-# a table of hashes that is locked or read-only (since ImProc 1.4.1): it only saves the reading of the files the next time
-TABLE_NOT_WRITTEN = "This run compares the source files all the same; a later run reads them again"
+# a table of hashes that is locked or closed to the user: it only saves the reading of the source files. The first is said when it
+# cannot be written (since ImProc 1.4.1), the second when it cannot be read (1.4.1 ends there with an error)
+TABLE_NOT_USED = ("This run compares the source files all the same; a later run reads them again",
+                  "This run reads the source files again to compare them")
 # lines about a source file; not said again in exit_code_meaning when source_check names the file
 IN_THE_RECORDS = ("Compare the file with the one that the microscope saved", "It is converted all the same")
 # Each reason for which plain_success is false beside exit code 0 stands in exit_code_meaning behind this mark, with its key.
@@ -234,7 +236,7 @@ WARNED = (NOT_PLAIN + "ImProc gave {n} warning(s), which the exit code does not 
           "figures or tables of this run or of an earlier one can be wrong or not there. Pass on what the lines say, and "
           "what to do about it")
 OTHER_LINES = ("; of its {total} lines the others are told under source_check, or say that the Java heap can run out, which did "
-               "not happen, or that a table of hashes could not be written, which changes no image")
+               "not happen, or that a table of hashes could not be used, which changes no image")
 # ImProc 1.4.1 says it in every run, also in one without the step catalog
 UNDATED = re.compile(r"(\[[^]]*\] )?NOT CONVERTED: (\d+) series .*\bstatus NODATE\b")
 HELD_UNDATED = ("ImProc held back {n} series and did not convert them, because it read no acquisition date from their files "
@@ -789,7 +791,7 @@ class Api:
             out["exit_code_meaning"] += WRONG_SIZES
         if any(REPLACED_LINE in line for line in said):
             out["exit_code_meaning"] += REPLACED_SOURCES
-        total, said = len(said), [line for line in said if HEAP_MAY_FAIL not in line and TABLE_NOT_WRITTEN not in line]
+        total, said = len(said), [line for line in said if not any(text in line for text in (HEAP_MAY_FAIL, *TABLE_NOT_USED))]
         if not out["ok"] or not said:
             return
         self._no_plain_success(out)

@@ -15,8 +15,8 @@ is not named here.
 - A job records the version of the server that started it
   (`improc_mcp_version`). A job that 0.1.0 started holds none, and the answer
   then names no version of the server.
-- When ImProc could not write a table of hashes because it was open in another
-  program, and compared the files all the same, its line is given under
+- When ImProc could not use a table of hashes, for example because it was open
+  in another program, and compared the files all the same, its line is given under
   `warnings`, and it alone no longer makes `plain_success` false.
 
 No tool, argument, exit code or status changed.
