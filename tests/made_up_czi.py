@@ -39,9 +39,10 @@ def directory_entry(position):
             + b"".join(struct.pack("<4siifi", *side) for side in sides))
 
 
-def write(path, slope=7):
-    """`slope`: another number makes another image, which ImProc does not take for a copy of the first."""
-    xml = METADATA.encode()
+def write(path, slope=7, camera_pixel_um=CAMERA_PIXEL_UM):
+    """`slope`: another number makes another image, which ImProc does not take for a copy of the first. `camera_pixel_um`: another pixel
+    size for the same pixels."""
+    xml = METADATA.replace(f"<Value>{CAMERA_PIXEL_UM}E-06<", f"<Value>{camera_pixel_um}E-06<").encode()
     pixels = b"".join(struct.pack("<H", (x * y + slope * x) % 60000) for y in range(STORED_PIXELS) for x in range(STORED_PIXELS))
     block_at = 32 + 512                                             # behind the first segment
     entry = directory_entry(block_at)

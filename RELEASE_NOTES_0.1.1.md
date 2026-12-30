@@ -19,6 +19,13 @@ is not named here.
   in another program, and compared the files all the same, its line is given under
   `warnings`, and it alone no longer makes `plain_success` false.
 
+- ImProc 1.4.1 takes two source files with the same pixels for copies without a
+  word when they state different pixel sizes, and two long `.oir` recordings when
+  only the first file is the same. One of the two is converted, and it can be the
+  wrong one. 0.1.0 called such a run a plain success. The answers now name these
+  files under `other_pixel_sizes` and `recordings_in_doubt`, found in the tables
+  of the catalogue, and `plain_success` is false after every run on it.
+
 No tool, argument, exit code or status changed.
 
 ## Tested

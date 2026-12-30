@@ -283,7 +283,8 @@ def catalog(cfg, work):
                     found.append([path, "", "unreadable", f"no image series in the container ({os.path.getsize(path)} "
                                   "B; stand-in)", ""])
                     continue
-                found.append([path, len(listed), "raw", "", ""])
+                found.append([path, len(listed), "raw", "another .oir begins with the same file and goes on in other files: one of them can be "
+                              "incomplete" if os.environ.get("FAKE_IMPROC_OTHER_FILES") else "", ""])
                 session = os.path.join(cfg["output_root"], os.path.splitext(name)[0])
                 for i, series in enumerate(listed):
                     base = f"{os.path.splitext(name)[0]}_{series['name']}"
@@ -297,10 +298,15 @@ def catalog(cfg, work):
         writer.writerow(["path", "n_series", "file_class", "reason", "converted_copy"])
         writer.writerows(found)
     with open(os.path.join(work, "catalog_series.csv"), "w", encoding="utf8", newline="") as fh:
-        writer = csv.DictWriter(fh, COLUMNS + ([] if EARLIER else ["catalog_version"]))
+        copies = [row for row in rows if row["action"] == "skip:duplicate-series"] if os.environ.get("FAKE_IMPROC_OTHER_SIZE") else []
+        for row in copies:                 # as an ImProc after 1.4.1 says it
+            row["duplicate_check"] = "same pixels, but another pixel size than x series 0, which is converted: X 0.2 um here, 0.1 um there"
+        writer = csv.DictWriter(fh, COLUMNS + ([] if EARLIER else ["catalog_version"]) + ["duplicate_check"] * bool(copies))
         writer.writeheader()
         writer.writerows(rows if EARLIER else [{**row, "catalog_version": VERSION} for row in rows])
     log(work, f"catalog: {len(rows)} series")
+    for row in copies:
+        log(work, f"WARNING {row['path']} series {row['series']} is not converted: {row['duplicate_check']}. The scale bar is that of the converted file")
     for text in cfg.get("fake_catalog_warnings") or ():
         log(work, f"  WARNING: {text}")
     if inside and not EARLIER:
