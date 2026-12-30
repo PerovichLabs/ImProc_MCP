@@ -395,7 +395,7 @@ def test_what_a_check_says_beside_its_result(site, monkeypatch):
     monkeypatch.setenv("FAKE_IMPROC_QA_LINE", "WARNING: source_hashes.csv cannot be read (PermissionError: x)")
     qa = site.api.qa(site.config, wait_seconds=WAIT)
     assert qa["exit_code"] == 0 and qa["warnings"]["lines"] == ["WARNING: source_hashes.csv cannot be read (PermissionError: x)"]
-    assert "improc_verify_output names such a file" in qa["exit_code_meaning"]          # what exit code 0 does not say
+    assert "improc_verify_output names such a file of the output" in qa["exit_code_meaning"]          # what exit code 0 does not say
 
 
 def test_a_photo_of_a_slide_that_is_not_whole(site):
