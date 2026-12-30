@@ -99,7 +99,7 @@ KEPT_TEXT = ("files that this job refused and that have series with status ok al
 LOOK_AT_TEXT = ("status ok, but not a plain success, which the exit code does not say: ImProc marked the source file of "
                 "these series ({marks}). Planes, mostly the last ones, can be missing or wrong although every check of the "
                 "conversion passed. Compare these files with the ones the microscope saved before the OME-TIFFs are used. "
-                "When one was copied again, run catalog,convert with force=true and match (a pattern for the path of the "
+                "When one was copied again, run catalog,convert with force=true and match (a regular expression for the path of the "
                 "source file), then the other steps: without force ImProc keeps the image when the new copy has the size and "
                 "the time of the damaged one. All this is said of the series counted in series_ok_total. A file under "
                 "source_files of which no series is counted there was marked when source_checks.csv was written; its series "
@@ -177,8 +177,24 @@ OTHER_SIZE = "same pixels, but another pixel size than "
 OTHER_SIZE_TEXT = ("two source files hold the same pixels and state different pixel sizes. ImProc converts one of the two, with its own "
                    "size, and leaves the other one out as a copy (catalog_series.csv, action skip:duplicate-series). Nothing in the records "
                    "tells which size is right: the pixel size and the scale bar of the converted image can be wrong. Compare both with the "
-                   "microscope or its software. When the size of the converted file is the wrong one, name that file in exclude_files and "
-                   "run the steps catalog,convert, then the others")
+                   "microscope or its software. When the size of the converted file is the wrong one, name that file, with its whole path, in "
+                   "exclude_files of the configuration (a person edits it: no tool does) and "
+                   "run the steps catalog,convert, then the others. The image that was made from it stays in its folder and is in no "
+                   "count after that: do not use it")
+# ImProc takes two files of the kinds with pixel files of their own (.vsi, .oif) for copies when these are equal, and before 1.5 it does
+# not open the second one
+SAME_PIXEL_FILES, SIZES_COMPARED_SINCE = "same-pixels-different-header", (1, 5)
+SIZE_NOT_KNOWN = "whether it states the same pixel size"          # "is not known", or "and channels is not known"
+NOT_COMPARED_TEXT = ("the pixel files of these source files are equal to those of another file that is converted for them, and the files that "
+                     "state the pixel size are not: ImProc left these out as copies and did not compare the pixel sizes. When they "
+                     "are not the same, nothing in the records tells which one is right, and the scale bar of the converted image can be "
+                     "wrong. Compare the pixel size of both in the software of the microscope")
+# how ImProc 1.5 says that the channels of the two files have other names, dyes or colours
+OTHER_CHANNELS = "same pixels, but other channels than "
+OTHER_CHANNELS_TEXT = ("the pixels of these series are those of another file that is converted for them, and the two files give the channels other "
+                       "names, dyes or colours, as after a correction in the program of the microscope. The converted image has those of the converted "
+                       "file. When these are the wrong ones, name that file, with its whole path, in exclude_files of the configuration (a person "
+                       "edits it: no tool does) and run the steps catalog,convert, then the others")
 # the same of the column reason of catalog_files.csv
 OIR_PART = re.compile(r"(.*)_(\d{5})", re.S)          # the files in which <name>.oir goes on: <name>_00001 and so on
 OTHER_FILES = "another .oir begins with the same file and goes on in other files"
@@ -186,8 +202,10 @@ OTHER_FILES_TEXT = ("long .oir recordings go on in further files (<name>_00001 a
                     "in the sources, and their further files are not the same: one of them can lack a file or have one that was cut short, and ImProc 1.4.1 can convert that one and leave the whole one out as a "
                     "duplicate. "
                     "Its image then has black rows, black planes or fewer planes, and its record says ok all the same. Compare the files with "
-                    "those that the microscope saved, copy the incomplete one again or name it in exclude_files, then run the steps "
-                    "catalog,convert, then the others")
+                    "those that the microscope saved, copy the incomplete one again or name it, with its whole path, in exclude_files of the configuration "
+                    "(a person edits it: no tool does), then run the steps "
+                    "catalog,convert, then the others. An image that was made from an excluded file stays in its folder and is in no "
+                    "count after that: do not use it")
 BY_RULE = ("other", "derived_tif", "duplicate")       # the classes of catalog_files.csv that ImProc never converts
 FILES_OUT_TEXT = ("how many files the catalogue lists and never converts, by class and by the ending of the name "
                   "(catalog_files.csv, column file_class); the exit code does not count them. other = no file type that ImProc "
@@ -434,6 +452,35 @@ def of_this_series(rec: dict, row: dict) -> bool:
     return have == norm(row.get("path"))
 
 
+def another_file(recorded, now, roots) -> bool:
+    """Whether the source file that a record names is still there beside the one of the catalogue and is not the same file or a copy of it: two
+    configurations with one output_root can give their images the same name. Compared are the size and samples of the bytes, so True
+    is certain; False also stands for "not known"."""
+    if not recorded or not now or recorded == now or not all(os.path.isabs(p) and roots.contains(p) for p in (recorded, now)):
+        return False
+    try:
+        a, b = os.stat(recorded), os.stat(now)
+        if os.path.samestat(a, b):
+            return False
+        key = (recorded, a.st_size, a.st_mtime_ns, now, b.st_size, b.st_mtime_ns)
+        if key not in _COMPARED:
+            _COMPARED[key] = a.st_size != b.st_size
+            if not _COMPARED[key]:
+                part, step = 65536, max(65536, a.st_size // 64)
+                with open(recorded, "rb") as one, open(now, "rb") as two:
+                    for at in (*range(0, a.st_size, step), max(0, a.st_size - part)):
+                        one.seek(at)
+                        two.seek(at)
+                        if one.read(part) != two.read(part):
+                            _COMPARED[key] = True
+                            break
+        return _COMPARED[key]
+    except OSError:
+        return False
+
+
+_COMPARED = {}
+
 # What series_status needs of each conversion record, kept while the file stays as it is: a status call during a run
 # of thousands of series then opens only the records that are new. {path: ((time, size), entry, source and series)}
 _READ = {}
@@ -580,7 +627,7 @@ def series_status(work_dir: str, roots) -> list:
                 entry.update(status=UNREADABLE, record_error=str(err)[:500])
         else:
             found, origin = read[path]
-            if of_this_series(origin, row):
+            if of_this_series(origin, row) and not another_file(origin.get("source"), row.get("path"), roots):
                 entry.update(found)
                 fault = output_fault(row.get("out_tif"), origin.get("output_bytes"), roots) if entry["status"] == VERIFIED else ""
                 # asked before the fault, as in ImProc, which cannot ask when the source file is not there now. The time is the
@@ -660,7 +707,33 @@ def other_pixel_sizes(work_dir: str, shown: int = 20) -> dict:
                 said = f"{OTHER_SIZE}{other['path']} series {other.get('series')}: {sizes}" if sizes else ""
         if said:
             found.append({"source": row.get("path"), "series": row.get("series"), "duplicate_check": said[:1500]})
+    for row in table_rows(os.path.join(work_dir, "catalog_files.csv")):          # a whole file that ImProc 1.5 opened to compare
+        if OTHER_SIZE in (row.get("reason") or ""):
+            found.append({"source": row.get("path"), "series": None, "duplicate_check": row["reason"][:1500]})
     return {"meaning": OTHER_SIZE_TEXT, "series_total": len(found), "series": found[:shown]} if found else {}
+
+
+def other_channels(work_dir: str, shown: int = 20) -> dict:
+    """The series and whole files that the present catalogue leaves out as copies although their channels have other names, dyes or colours; {} when
+    there is none. ImProc says it since 1.5."""
+    found = [{"source": row.get("path"), "series": row.get("series") or None, "duplicate_check": row[column][:1500]}
+             for table, column in (("catalog_series.csv", "duplicate_check"), ("catalog_files.csv", "reason"))
+             for row in table_rows(os.path.join(work_dir, table)) if OTHER_CHANNELS in (row.get(column) or "")]
+    return {"meaning": OTHER_CHANNELS_TEXT, "series_total": len(found), "series": found[:shown]} if found else {}
+
+
+def sizes_not_compared(work_dir: str, shown: int = 20) -> dict:
+    """The source files that the present catalogue leaves out as copies because their pixel files are equal, of which ImProc did not compare
+    the pixel size; {} when there is none."""
+    rows = [r for r in table_rows(os.path.join(work_dir, "catalog_files.csv")) if r.get("duplicate_relation") == SAME_PIXEL_FILES]
+    if not rows:
+        return {}
+    said = next((r["catalog_version"] for r in table_rows(os.path.join(work_dir, "catalog_series.csv")) if r.get("catalog_version")), "")
+    number = re.match(r"(\d+)\.(\d+)", said)
+    if number and tuple(map(int, number.groups())) >= SIZES_COMPARED_SINCE:
+        rows = [r for r in rows if SIZE_NOT_KNOWN in (r.get("reason") or "")]
+    return {"meaning": NOT_COMPARED_TEXT, "source_files_total": len(rows),
+            "source_files": [{"path": r.get("path"), "converted_for_it": r.get("canonical_copy")} for r in rows[:shown]]} if rows else {}
 
 
 def recordings_in_doubt(work_dir: str, shown: int = 20) -> dict:

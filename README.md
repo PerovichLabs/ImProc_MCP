@@ -450,8 +450,9 @@ that no case is read as something else:
 ImProc also gives warnings that belong to a run and not to one source file, for example that images made by an earlier
 version can be wrong and must not be used. Its exit code counts only some of them, since ImProc 1.4.1 for example the images with
 the status `WRONG_PIXEL_SIZE`, so read `warnings` also after exit code 0. The answer about the job holds these lines
-under `warnings`, and `plain_success` is `false`. One warning does not count: that series of a file may fail for want of Java
-memory. When the run ends with exit code 0, none did; the line is still under `warnings`.
+under `warnings`, and `plain_success` is `false`. Two kinds of warning do not count: that series of a file may fail for want of Java
+memory (when the run ends with exit code 0, none did), and that a table of hashes could not be used while the files were compared all
+the same. These lines are still under `warnings`.
 
 ImProc makes no image, figure or table of a series without a record of a verified conversion or, since version 1.4.1, of one whose
 source file was replaced, and the steps `render` and `analyse` do not count it as a failure (except, since version 1.4.1, an image
@@ -478,10 +479,24 @@ with the same pixels that is converted: nothing in the records tells which size 
 catalogue and in `what=overview`. `recordings_in_doubt` does the same for long `.oir` recordings that begin with the same file and go
 on in different ones: one of them can be incomplete, and ImProc can have converted that one. ImProc 1.4.1 says neither; the server
 finds both in the tables of its catalogue. It compares the further files of an `.oir` by their number and size only.
+`pixel_sizes_not_compared` names copies of the kinds with pixel files of their own (`.vsi`, `.oif`): ImProc takes them for copies because
+the pixel files are equal, and 1.4.1 does not look whether both state the same pixel size. Compare them in the software of the microscope.
 
-`plain_success` is true only for exit code 0 without all of the following: a copy that states another pixel size, or a recording in
-doubt; a version of ImProc before 1.4.1; a warning in the
-console output of the job (but for the one about Java memory); a source file that is incomplete or marked; a record with a warning;
+`other_channels` names copies whose channels have other names, dyes or colours than those of the converted file; ImProc 1.4.1 does not say it.
+
+`pngs_without_scale_bar` names, after a run of `render`, the pictures that have no scale bar, with the reason; this is information and
+no reason for `plain_success: false`. `what=overview` also names under `ome_tiffs_not_in_the_catalogue` the images in `output_root`
+that the present catalogue does not list, for example of a source file that was moved away.
+
+Give each configuration an `output_root` of its own. Two that share one can give their images the same name, and the later run then puts
+its image in the place of the earlier one. The series of the first configuration then has the status `RECORD_OF_ANOTHER_SOURCE`.
+
+`plain_success` is true only for exit code 0 without all of the following: a copy that states another pixel size, or of which the pixel
+size was not compared, or a recording in
+doubt; a series that a run of `convert` selected and that has no verified OME-TIFF now (`OUTPUT NOT THERE NOW`: the folder was moved or
+is not connected, or another configuration with the same `output_root` replaced the image); a version of ImProc before 1.4.1; a warning in the
+console output of the job (but for the one about Java memory and those about a table of hashes that ImProc could not use while
+it compared the files all the same); a source file that is incomplete or marked; a record with a warning;
 a record of which the OME-TIFF is missing or has another number of bytes than the record says; a source file that the step `report`
 found changed or replaced since the conversion (`RECORD_OF_ANOTHER_SOURCE`); a series without a verified OME-TIFF in a run of
 `render` or `analyse` without `convert`; an image or folder that the catalogue step of this run left out and that the next section
@@ -491,7 +506,7 @@ after a later run on the same `work_dir`, when a conversion record could not be 
 when the console output could not be read, unless something else shows already that the run was no plain success. A run without the
 catalogue step (`steps="convert"`) does not repeat what an earlier catalogue left out, except `series_with_too_long_paths` and,
 since ImProc 1.4.1, the number of series without a date (then `plain_success` is `false` too). When that catalogue lacks source files
-or folders that could not be opened or searched, `exit_code_meaning` of a run of `convert` says how many, and `plain_success` is
+or folders that could not be opened or searched, `exit_code_meaning` of a run without the step `catalog` says how many, and `plain_success` is
 `false`; `improc_read_records` (`what=overview`) names all of it.
 
 An ImProc whose check of an output folder also reads how the steps of SEmProc and vEmProc ended gives exit code 1 for a step that did

@@ -30,6 +30,7 @@ NEVER_TEXT = (f"The process that runs ImProc has not reported at all within {int
               "exit code: most likely it ended before its first report (the computer was shut down, or the process was "
               "stopped from outside). Nothing is known about the result beyond ImProc's own records")
 LOST_RUN = "; treat the run as failed and run it again: ImProc resumes and skips the series it had verified."
+LOST_FORCED = "; treat the run as failed."            # what to do is said with FORCED_TEXT
 LOST_CHECK = ". This is not a result: nothing is known about the files from this check; run it again."
 
 
@@ -261,7 +262,7 @@ class JobStore:
         else:
             job.update(state=LOST, exit_code=None,
                        error=(LOST_TEXT if reported else NEVER_TEXT)
-                       + (LOST_RUN if job.get("kind") in ("catalog", "convert") else LOST_CHECK))
+                       + (LOST_FORCED if "--force" in (job.get("command") or []) else LOST_RUN if job.get("kind") in ("catalog", "convert") else LOST_CHECK))
         return job
 
     def list(self, damaged: list | None = None) -> list:

@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from improc_mcp import IMPROC_VERSIONS
+from improc_mcp import IMPROC_VERSIONS, records
 
 WAIT = 50
 
@@ -120,3 +120,26 @@ def test_a_step_that_did_not_end_well_is_no_changed_file(site, monkeypatch):
     both = site.api.verify_output(site.out, wait_seconds=WAIT)
     assert both["exit_code"] == 1 and "differs or is missing" in both["exit_code_meaning"]
     assert "STEPS THAT DID NOT END WELL: 1" in both["exit_code_meaning"]
+
+
+def test_copies_with_other_channel_names_are_named(tmp_path):
+    """As ImProc 1.5 says it, in both tables; one line can hold the size and the channels."""
+    said = "same pixels, but other channels than /r/a.czi series 0, which is converted: channel 0 is GFP here, mCherry there"
+    size = "same pixels, but another pixel size than /r/a.czi series 0, which is converted: X 0.2 um here, 0.1 um there"
+    (tmp_path / "catalog_series.csv").write_text(f'path,series,duplicate_check\n/r/a.czi,0,\n/r/b.czi,0,"{said}"\n/r/c.czi,0,"{size}; {said}"\n', encoding="utf8")
+    (tmp_path / "catalog_files.csv").write_text(f'path,reason\n/r/a.czi,Zeiss\n/r/d.oif,"same PIXEL files as /r/a.oif; {said}"\n', encoding="utf8")
+    found = records.other_channels(str(tmp_path))
+    assert [e["source"] for e in found["series"]] == ["/r/b.czi", "/r/c.czi", "/r/d.oif"] and found["series_total"] == 3
+    assert [e["source"] for e in records.other_pixel_sizes(str(tmp_path))["series"]] == ["/r/c.czi"]
+    (tmp_path / "catalog_series.csv").write_text("path,series\n/r/a.czi,0\n", encoding="utf8")
+    (tmp_path / "catalog_files.csv").write_text("path,reason\n/r/a.czi,Zeiss\n", encoding="utf8")
+    assert records.other_channels(str(tmp_path)) == {}
+
+
+def test_a_copy_of_which_neither_the_size_nor_the_channels_are_known(tmp_path):
+    """The words of the newest ImProc 1.5: "size and channels is not known"."""
+    (tmp_path / "catalog_series.csv").write_text("path,series,catalog_version\n/r/a.oif,0,1.5.0.dev0\n", encoding="utf8")
+    (tmp_path / "catalog_files.csv").write_text(
+        "path,canonical_copy,duplicate_relation,reason\n/r/b.oif,/r/a.oif,same-pixels-different-header,"
+        "same PIXEL files; whether it states the same pixel size and channels is not known: it cannot be opened\n", encoding="utf8")
+    assert records.sizes_not_compared(str(tmp_path))["source_files_total"] == 1

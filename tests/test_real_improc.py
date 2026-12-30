@@ -606,6 +606,65 @@ def test_a_copy_that_states_another_pixel_size(tmp_path):
         assert "0.02 um" in job["other_pixel_sizes"]["series"][0]["duplicate_check"]
 
 
+def test_an_image_that_is_converted_again_after_the_report(tmp_path):
+    """All steps, then a new copy with another pixel size and the default steps: the pictures are moved aside, and the table of the
+    report still has the earlier size. Both answers say it. An image whose source is gone stays, and the overview names it."""
+    archive = Real(tmp_path, "one.czi")
+    second = os.path.join(archive.data, "two.czi")
+    made_up_czi.write(second, slope=5)
+
+    async def work(call):
+        async def run(**options):
+            return await ended(call, await call("improc_convert", config_file=archive.config, wait_seconds=50, **options))
+
+        async def read(what="overview"):
+            return await call("improc_read_records", config_file=archive.config, what=what)
+        await call("improc_new_config", config_file=archive.config, sources=[archive.data], output_root=archive.out, timezone="Etc/UTC")
+        first = await run(steps="catalog,convert,render,report")
+        fresh = await read("conversion_log")
+        time.sleep(1.1)                                                       # the records have whole seconds
+        made_up_czi.write(second, slope=5, camera_pixel_um=0.4)
+        again = await run()
+        old = await read("conversion_log")
+        os.remove(second)
+        await run()
+        return first, fresh, again, old, await read()
+
+    first, fresh, again, old, overview = archive.talk(work)
+    assert first["exit_code"] == 0 and "PICTURES MOVED ASIDE" not in first["exit_code_meaning"], first["exit_code_meaning"]
+    assert "OUT OF DATE" not in fresh["note"] and "OUT OF DATE: 1 conversion record(s)" in old["note"]
+    assert again["exit_code"] == 0 and "PICTURES MOVED ASIDE" in again["exit_code_meaning"], again["exit_code_meaning"]
+    kept = overview["ome_tiffs_not_in_the_catalogue"]
+    assert kept["files_total"] == 1 and os.path.basename(kept["files"][0]).startswith("two"), kept
+
+
+def test_two_configurations_with_one_output_root(tmp_path):
+    """Two files of the same name in two source folders, one output_root: ImProc puts the image of the second one in the place of the first.
+    The run of the first configuration is then no plain success any more, and its series has no verified image."""
+    archive = Real(tmp_path, "one.czi")
+    other = os.path.join(archive.root, "other")
+    os.makedirs(other)
+    made_up_czi.write(os.path.join(other, "one.czi"), slope=90)
+    configs = [(archive.config, archive.data), (os.path.join(archive.root, "second.yaml"), other)]
+
+    async def work(call):
+        jobs = []
+        for n, (config, data) in enumerate(configs):
+            await call("improc_new_config", config_file=config, sources=[data], output_root=archive.out, timezone="Etc/UTC",
+                       work_dir=os.path.join(archive.root, f"work{n}"))
+            jobs.append(await ended(call, await call("improc_convert", config_file=config, wait_seconds=50)))
+        return (*jobs, await call("improc_job_status", job_id=jobs[0]["job_id"]),
+                await call("improc_read_records", config_file=archive.config, what="series_status"))
+
+    first, second, now, status = archive.talk(work)
+    if first["improc_version"] not in RIGHT:
+        pytest.skip("a run of an earlier version on such an image is no plain success anyway")
+    assert plain(first) and plain(second)
+    assert now["plain_success"] is False and "OUTPUT NOT THERE NOW: 1 series" in now["exit_code_meaning"]
+    assert [e["status"] for e in status["series"]] == ["RECORD_OF_ANOTHER_SOURCE"]
+
+
+
 
 def read_from_disk(work_dir):
     """The status of each series that the catalogue marks to convert, from its record and its OME-TIFF, without the server's code."""
