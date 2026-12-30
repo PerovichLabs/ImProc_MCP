@@ -152,6 +152,13 @@ READ_ERROR = ("not verified: the check stopped before its end (the last lines of
 NOT_LISTED = (". NOT CHECKED: {n} OME-TIFF(s) that no manifest in this folder lists (see ome_tiffs_not_checked), for example of a "
               "run that was stopped before it wrote its manifest, of another program, or listed in the manifest of a folder above "
               "this one. This check says nothing about them; improc_verify_series compares one of them with its source")
+# lines of `improc verify` after ImProc 1.4.2: a step of SEmProc or vEmProc that did not end well counts as exit code 1
+STEP_LINE = re.compile(r"\s*STEP +[A-Z]")
+FILES_MATCH = "the files match their manifests, but NOT EVERY STEP ENDED WELL"
+STEPS_ONLY = ("every data file listed in the manifests has the recorded SHA-256 and no listed file is missing (a line that begins with 'changed' "
+              "names a changed run record, which does not count): exit code 1 has another reason")
+STEPS = (". STEPS THAT DID NOT END WELL: {n} (see steps_not_ok): what such a step left can be missing, incomplete or of an earlier run, also "
+         "where the files match their manifest")
 LOOSE_FILES = (". NOT CHECKED: {n} file(s) of any kind that no manifest in this folder lists (see console_notes): this check says "
                "nothing about them")
 CUT_LINE = "the source file is incomplete"        # in the line of the log about such a file, refused or converted all the same
@@ -732,6 +739,12 @@ class Api:
                 out["console_notes"] = notes[:20]
                 out["exit_code_meaning"] += QA_NOTES.format(n=len(notes))
         if kind == "verify_output" and state == FINISHED:
+            steps = [middle_out(line.strip()) for line in self._said(job, "STEP ") or () if STEP_LINE.match(line)]
+            if steps and code == 1:
+                if any(line.startswith("verify: ") and line.rstrip().endswith(FILES_MATCH) for line in console or ()):
+                    out["exit_code_meaning"] = STEPS_ONLY
+                out["steps_not_ok"] = {"steps_total": len(steps), "steps": steps[:20]}
+                out["exit_code_meaning"] += STEPS.format(n=len(steps))
             busy = code in (0, 1) and self._what_was_not_checked(job, out)
             notes = [middle_out(line) for line in console or () if line.startswith(("NOTE: ", "NOT CHECKED: "))]
             if notes:                                      # since ImProc 1.4.0

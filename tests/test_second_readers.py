@@ -103,3 +103,20 @@ def test_exit_code_2_comes_with_the_reason_of_improc(site):
     site.configure()
     run = site.api.convert(site.config, match="(", wait_seconds=WAIT)
     assert run["exit_code"] == 2 and "ImProc says: lmproc: --match '(' is not a valid regular expression" in run["exit_code_meaning"]
+
+
+def test_a_step_that_did_not_end_well_is_no_changed_file(site, monkeypatch):
+    """An ImProc after 1.4.2 ends its check of an output folder with exit code 1 for either; the answer says which it was."""
+    site.source("a", ["s1"])
+    site.configure()
+    site.api.convert(site.config, wait_seconds=WAIT)
+    entry = site.api.read_records(site.config, "series_status")["series"][0]
+    assert "steps_not_ok" not in site.api.verify_output(site.out, wait_seconds=WAIT)
+    monkeypatch.setenv("FAKE_IMPROC_STEP", "NOT VERIFIED")
+    only = site.api.verify_output(site.out, wait_seconds=WAIT)
+    assert only["exit_code"] == 1 and only["steps_not_ok"]["steps_total"] == 1 and "mrc" in only["steps_not_ok"]["steps"][0]
+    assert only["exit_code_meaning"].startswith("every data file listed") and "differs or is missing" not in only["exit_code_meaning"]
+    os.remove(entry["ome_tiff"])
+    both = site.api.verify_output(site.out, wait_seconds=WAIT)
+    assert both["exit_code"] == 1 and "differs or is missing" in both["exit_code_meaning"]
+    assert "STEPS THAT DID NOT END WELL: 1" in both["exit_code_meaning"]

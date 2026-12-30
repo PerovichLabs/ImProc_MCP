@@ -494,6 +494,10 @@ since ImProc 1.4.1, the number of series without a date (then `plain_success` is
 or folders that could not be opened or searched, `exit_code_meaning` of a run of `convert` says how many, and `plain_success` is
 `false`; `improc_read_records` (`what=overview`) names all of it.
 
+An ImProc whose check of an output folder also reads how the steps of SEmProc and vEmProc ended gives exit code 1 for a step that did
+not end well, also when every file matches. The answer of `improc_verify_output` then says which of the two it is, and names the steps
+under `steps_not_ok`.
+
 An ImProc that ends `improc_check_sources` with exit code 1 for a link that it does not follow says so in a line `NOT CHECKED`: the
 answer names these links under `console_notes`. With exit code 2 of a run, `exit_code_meaning` ends with ImProc's own reason.
 
