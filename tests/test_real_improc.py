@@ -44,6 +44,8 @@ IMPROC_COMMIT = os.environ.get("IMPROC_MCP_REAL_COMMIT", "")
 # A folder with an earlier ImProc, whose outputs the installed one goes on with:
 # python -m pip install --no-deps --target <folder> improc-microscopy==1.4.0
 EARLIER = os.environ.get("IMPROC_MCP_REAL_EARLIER")
+# The Bio-Formats file of that version, when the environment holds another release (ImProc 1.5 brings its own); None: that of the environment
+EARLIER_JAR = os.environ.get("IMPROC_MCP_REAL_EARLIER_JAR")
 
 JOB_LIMIT_S = 900            # the longest one command of ImProc may take here
 
@@ -190,6 +192,10 @@ def test_the_words_that_the_server_looks_for(real):
              *records.LOOK_AT, records.NO_DATE, records.TOO_LONG, records.OTHER_PART]
     if env["improc_version"] == PREPARED:              # words that no released version has yet
         words.append(api.TABLE_NOT_USED[1])
+    words += ["second_decoder", "identical", "not compared"]
+    if "bioformats_tested" in env:                     # an ImProc after 1.4.1, which brings its own Bio-Formats
+        words += ["lmproc verify: WARNING: ", "reads the files with Bio-Formats "]
+        assert env["bioformats_jar_is_the_tested_file"] is True
     assert [w for w in words if not any(w in text for text in texts)] == []
     for pattern in (api.UNDATED, api.STOP_LINE):
         assert any(pattern.match(text.replace("{}", "3")) for text in texts), pattern.pattern
@@ -570,9 +576,10 @@ def test_an_upgrade_from_an_earlier_version(tmp_path):
         await call("improc_new_config", config_file=archive.config, sources=[archive.data], output_root=archive.out, timezone="Etc/UTC")
         return await call("improc_environment")
 
-    earlier = archive.talk(begin, {"PYTHONPATH": EARLIER})["improc_version"]
+    old = {"PYTHONPATH": EARLIER, **({"LMPROC_BF_JAR": EARLIER_JAR} if EARLIER_JAR else {})}
+    earlier = archive.talk(begin, old)["improc_version"]
     assert earlier in IMPROC_VERSIONS[1:]
-    job, status, czi = run("catalog,convert,render", {"PYTHONPATH": EARLIER})
+    job, status, czi = run("catalog,convert,render", old)
     n = status["verified_ok"]
     assert job["exit_code"] == 0 and job["improc_version"] == earlier and n == status["to_convert"] > 2
     assert [pixel_size(e) for e in czi.values()] == [pytest.approx(wrong)] * 2

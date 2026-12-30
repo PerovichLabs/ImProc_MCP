@@ -218,7 +218,7 @@ CHECK_ENDED = (". This is not a result: run the check again. Nothing is known ab
 WARNS = re.compile(r"(\[[^]]*\] )* *(improc: )?WARNING\b|.*\. WARNING: ")
 STEP_WARNS = re.compile(r"(\[[^]]*\] )* *WARNING( [a-z]+)?: ")                # of a whole step, not of one file or series
 # What a check says beside its result, whatever its exit code is (most of it since ImProc 1.4.1)
-CHECK_WARNS = re.compile(r"WARNING |qa_full_run: WARNING: |  WARNING the source: |  pixels of the source: NOT CONFIRMED|"
+CHECK_WARNS = re.compile(r"WARNING |(qa_full_run|lmproc verify): WARNING: |  WARNING the source: |  pixels of the source: NOT CONFIRMED|"
                          r"  pixel size [XYZ].*(: NOT C|; the checked file has none)|  time between time points: NOT C|"
                          r"  [^:]+: (channels .*)?not compared: ")
 CHECK_WARNED = (". {n} line(s) of ImProc limit this result (see warnings): pass them on, with what they say is to be done")
@@ -292,8 +292,47 @@ for key, name in (("bioformats_jar", "find_bioformats_jar"), ("jvm", "find_jvm")
     except Exception as err:
         out[key] = None
         out[key + "_error"] = str(err) or repr(err)
+tested = getattr(sys.modules.get("lmproc.bf"), "BIOFORMATS", None)        # an ImProc after 1.4.1 names the file that it was tested with
+if out["bioformats_jar"] and tested:
+    out["bioformats_tested"] = tested["version"]
+    try:
+        out["bioformats_jar_is_the_tested_file"] = bf.jar_sha256(out["bioformats_jar"]) == tested["sha256"]
+    except Exception as err:
+        out["bioformats_jar_unread"] = str(err) or repr(err)
 print("IMPROC_MCP_PROBE " + json.dumps(out))
 """
+# Which formats ImProc cannot decode a second time in its environment, and why. In a process of its own, as CALCULATION: the packages
+# load NumPy, which can crash
+READERS = """
+import importlib, json
+from lmproc.verify import SECOND_DECODERS
+missing = {}
+for ext, name in SECOND_DECODERS.items():
+    for package in (name, "hdf5plugin") if ext == ".ims" else (name,):
+        why = ""
+        try:
+            importlib.import_module(package)
+            if ext == ".czi":                      # too old a czifile can be imported
+                from lmproc.second_decode import how_to_install
+                why = how_to_install(package)
+        except Exception as err:
+            why = str(err) or repr(err)
+        if why:
+            missing.setdefault(ext, []).append(package + ": " + why[:300])
+print("IMPROC_MCP_READERS " + json.dumps(missing))
+"""
+NOT_THE_TESTED_JAR = (
+    "the Bio-Formats file that ImProc uses ({jar}) is not the one that this version of ImProc was tested with (Bio-Formats "
+    "{tested}): another release can decode a file, or give its pixel size, differently, and some give zeros for a part of an .ims. "
+    "ImProc converts with it all the same and says so in a WARNING of every run. `python -m lmproc.tools.get_bioformats`, run "
+    "with improc_python, fetches the tested file; when the variable LMPROC_BF_JAR names another one, that one is used until the "
+    "variable is removed from the configuration of the client or of the system")
+JAR_UNREAD = "whether Bio-Formats is the file that ImProc was tested with is not known: {jar} could not be read ({err})"
+NO_SECOND_READER = (
+    "ImProc decodes files of these types with Bio-Formats alone here, or not all of them a second time, because a package is missing, "
+    "too old or damaged in its environment (ims: hdf5plugin is needed for LZ4 only). An image can then be converted with status ok "
+    "although no second reader confirmed its pixels, and a fault of Bio-Formats is not found (second_decode in improc_read_records "
+    "what=series_status says it of each image). The packages belong to ImProc's own instructions for its installation")
 
 # a solution of equations and a product of matrices: what the fits of ImProc and every figure of matplotlib need. Ends with 97
 # for a wrong result (OpenMP ends a process with 3); the process crashes when NumPy does not find the libraries that it
@@ -1149,6 +1188,10 @@ class Api:
             problems.append(other_version(probe["improc_version"]))
         if not probe.get("bioformats_jar"):
             problems.append(f"Bio-Formats not found: {probe.get('bioformats_jar_error')}")
+        elif probe.get("bioformats_jar_is_the_tested_file") is False:
+            problems.append(NOT_THE_TESTED_JAR.format(jar=probe["bioformats_jar"], tested=probe["bioformats_tested"]))
+        elif probe.get("bioformats_jar_unread"):
+            problems.append(JAR_UNREAD.format(jar=probe["bioformats_jar"], err=probe["bioformats_jar_unread"]))
         if not probe.get("jvm"):
             problems.append(f"Java not found: {probe.get('jvm_error')}")
         out["java_and_bioformats_present"] = bool(probe.get("bioformats_jar") and probe.get("jvm"))
@@ -1157,6 +1200,10 @@ class Api:
             out["matrix_calculation_works"] = not wrong
             if wrong:
                 problems.append(wrong)
+            else:
+                missing = self._second_readers_missing()
+                if missing:
+                    out["second_readers_missing"] = {"meaning": NO_SECOND_READER, **missing}
         out["ok"] = not problems
         out["problems"] = problems
         if probe.get("improc_version"):
@@ -1169,6 +1216,16 @@ class Api:
             out["consequence"] = ("nothing can be catalogued, converted or checked without ImProc; only existing "
                                   "records can be read. Set IMPROC_MCP_PYTHON to the Python of ImProc's environment")
         return out
+
+    def _second_readers_missing(self) -> dict:
+        """{file type: [package: why]} of the formats that ImProc cannot decode a second time here. {} also when that cannot be found
+        out: the runs then say it."""
+        try:
+            said = self._ask_python("-c", READERS, timeout=120).stdout.splitlines()
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+        line = next((ln for ln in said if ln.startswith("IMPROC_MCP_READERS ")), None)
+        return json.loads(line[len("IMPROC_MCP_READERS "):]) if line else {}
 
     def _cannot_calculate(self) -> str | None:
         """What is wrong when a small calculation with matrices does not work. In a process of its own, started as a job is:

@@ -570,7 +570,8 @@ def convert(cfg, work, args):
             os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out, "wb") as fh:
             fh.write(data)
-        rec = {"status": behave or "ok", "verification": {"second_decoder": warned}, "converted_utc": converted_utc, "source": row["path"],
+        second = json.loads(os.environ.get("FAKE_IMPROC_SECOND", "{}")).get(row["out_base"], {})          # {out_base: what the record then holds}
+        rec = {"status": behave or "ok", "verification": {"second_decoder": {**warned, **second}}, "converted_utc": converted_utc, "source": row["path"],
                "source_series": int(row["series"]), "output": out, "output_bytes": len(data), "source_check": check, "versions": {"lmproc": VERSION},
                "fake_pixel_size_um": um, "source_used_files_sha256": {row["path"]: sha256(row["path"])},
                "plane_zct": [[0, 0, 0], [1, 0, 0]], "plane_sha256": [hashlib.sha256(data).hexdigest()] * 2}
@@ -657,6 +658,8 @@ def verify(argv):
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "verification.json"), "w", encoding="utf8") as fh:
         json.dump({"status": "ok" if same else "FAILED_VERIFICATION"}, fh)
+    if os.environ.get("FAKE_IMPROC_JAR", "tested") != "tested":
+        print("lmproc verify: WARNING: this run reads the files with Bio-Formats 8.0.0 (x). This version of ImProc was tested with 9.0.0", file=sys.stderr)
     print(("VERIFIED: " if same else "NOT VERIFIED: ") + args.ome_tiff)
     for line in filter(None, os.environ.get("FAKE_IMPROC_VERIFY_LINES", "").split("|")):      # as 1.4.1 prints below its result
         print("  " + line)

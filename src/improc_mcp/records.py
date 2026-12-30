@@ -438,6 +438,17 @@ def warnings_of(rec: dict) -> list:
     return out
 
 
+def second_decode_of(rec: dict) -> dict:
+    """Whether a second reader, beside Bio-Formats, gave the pixels of an image with status ok: "identical", or "not compared" with
+    the reason, in the words of ImProc; "not recorded" for a record that does not say it (as ImProc counts it in run.log)."""
+    second = rec["verification"].get("second_decoder") if isinstance(rec.get("verification"), dict) else None
+    status = second.get("status") if isinstance(second, dict) else None
+    if status not in ("identical", "not compared"):
+        return {"second_decode": "not recorded"}
+    why = {"second_decode_reason": str(second["reason"])[:300]} if status == "not compared" and second.get("reason") else {}
+    return {"second_decode": status, **why}
+
+
 def _record(path: str) -> tuple:
     """(entry, what the record says about its source) of one conversion record. Tried once: series_status asks again."""
     st = os.stat(path)
@@ -464,6 +475,7 @@ def _record(path: str) -> tuple:
     if isinstance(versions, dict) and versions.get("lmproc"):
         entry["improc_version"] = str(versions["lmproc"])[:50]             # which wrote the record
     if entry["status"] == VERIFIED:
+        entry.update(second_decode_of(rec))
         doubts = warnings_of(rec)
         if doubts:
             entry["record_warning"] = "; ".join(doubts)[:2000]
@@ -593,7 +605,8 @@ def series_status(work_dir: str, roots) -> list:
         if entry["verified"] and entry.get("source_check") in LOOK_AT:
             entry["look_at"] = True                      # verified against the source as it was read; see LOOK_AT
         if not entry["verified"]:
-            entry.pop("record_warning", None)
+            for name in ("record_warning", "second_decode", "second_decode_reason"):       # of an image that is not used
+                entry.pop(name, None)
     return out
 
 
@@ -718,6 +731,12 @@ def count_status(entries: list) -> dict:
         by_status[e["status"]] = by_status.get(e["status"], 0) + 1
     out = {"to_convert": len(entries), "verified_ok": by_status.get(VERIFIED, 0),
            "not_verified": len(entries) - by_status.get(VERIFIED, 0), "by_status": by_status}
+    decoded = {}                  # of the verified ones: whether a second reader gave the same pixels
+    for e in entries:
+        if e["status"] == VERIFIED and "second_decode" in e:
+            decoded[e["second_decode"]] = decoded.get(e["second_decode"], 0) + 1
+    if decoded:
+        out["second_decode_of_verified_ok"] = decoded
     look = sum(1 for e in entries if e.get("look_at"))
     if look:
         out["verified_ok_to_look_at"] = look

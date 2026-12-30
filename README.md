@@ -256,7 +256,7 @@ from the client: it reports what the server finds when started that way.
 
 | Tool | What it does | ImProc command |
 |---|---|---|
-| `improc_environment` | Versions, roots, whether Java and Bio-Formats are found, and whether NumPy can calculate | (lookup and one small calculation, Java is not started) |
+| `improc_environment` | Versions, roots, whether Java and Bio-Formats are found, whether NumPy can calculate, and which formats ImProc cannot decode a second time | (lookup and one small calculation, Java is not started) |
 | `improc_new_config` | Writes a run configuration from ImProc's template; never overwrites | `python -m improc templates lmproc` |
 | `improc_catalog` | Lists files and series and what a conversion would do; converts nothing | `python -m lmproc --config ... --steps catalog` |
 | `improc_convert` | Starts a run of the given steps in the background, by default `catalog,convert` (`steps`, `jobs`, `match`, `match_base`, `limit`, `force`) | `python -m lmproc --config ... --steps ... [--jobs N]` |
@@ -328,6 +328,11 @@ The answer about a catalogue or conversion counts the series by the status of th
   `tif/` and `meta/`) was moved or deleted since or is on a drive that is not connected, or whose conversion ended with an error for
   which ImProc writes no record (1.3.1, for example a full disk; since 1.4.0 it writes `FAILED_NOT_CONVERTED` with the error). The
   error is in `run.log`: `what=run_log` with `name=ERROR`.
+- `second_decode_of_verified_ok` counts the verified images by what ImProc recorded about a second reader: `identical` = a reader
+  other than Bio-Formats gave the same pixels, `not compared` = only Bio-Formats read them, `not recorded` = the record does not say
+  it. `series_status` gives it for each image as `second_decode`, with the reason of ImProc in `second_decode_reason`. ImProc has a
+  second reader for some formats only, so `not compared` alone is no reason for `plain_success: false`; a fault of Bio-Formats in
+  such an image is not found by this comparison.
 - `OUTPUT_MISSING` is the status of a series whose record says `ok` and whose OME-TIFF is not there: it was moved, renamed or
   deleted since. `OUTPUT_CHANGED` is that of a series whose OME-TIFF has another number of bytes than its record says, for example
   because a copy of it was stopped. Neither is counted as verified, whatever the exit code of the run says: which steps of ImProc
@@ -388,6 +393,16 @@ before it the line `STOPPED:` when ImProc refused the run or a step of it. That 
 - `sessions.csv` cannot be used, for example because a date can be two days (since 1.4.1);
 - the table `earlier_images.csv` is open in a spreadsheet program on Windows, and the run has the step `convert` (since 1.4.1).
   Without `convert`, the steps are done, and a line `ERROR` says instead that this table is out of date and must not be used.
+
+### Bio-Formats and the second readers
+
+`improc_environment` says two more things about ImProc's environment.
+
+- `second_readers_missing` is there when a package with which ImProc decodes a format a second time is missing, too old or damaged:
+  it names the file types, the packages and why. ImProc converts such files all the same, so `ok` can be `true` beside it.
+- An ImProc that names the Bio-Formats file it was tested with gets `bioformats_tested` (the release) and
+  `bioformats_jar_is_the_tested_file`. When it is `false`, `ok` is `false`, and `problems` says how to get the tested file: ImProc
+  converts with another one too, with a warning in every run. ImProc 1.4.1 names no file, and nothing is said then.
 
 ### Incomplete and marked source files
 
@@ -665,6 +680,9 @@ skipped unless `IMPROC_MCP_REAL_EARLIER` holds a folder with that version, besid
 python -m pip install --no-deps --target C:\improc-1.4.0 improc-microscopy==1.4.0
 set IMPROC_MCP_REAL_EARLIER=C:\improc-1.4.0
 ```
+
+When the environment holds another Bio-Formats than that version needs, `IMPROC_MCP_REAL_EARLIER_JAR` names its
+`bioformats_package.jar`.
 
 The records must name the ImProc that was tested. `IMPROC_MCP_REAL_COMMIT` says which commit that is: the full commit of
 the clone, or `none` for an ImProc installed from a wheel or from PyPI, whose records name no commit. When it is not set,

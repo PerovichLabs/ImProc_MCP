@@ -1,0 +1,74 @@
+"""Whether something beside Bio-Formats confirmed the pixels of an image, and whether Bio-Formats is the file that ImProc was tested
+with: what the answers say of it, with the stand-in. An ImProc after 1.4.1 reads more formats a second time and names its Bio-Formats."""
+import json
+import os
+
+import pytest
+
+from improc_mcp import IMPROC_VERSIONS
+
+WAIT = 50
+
+
+@pytest.fixture
+def right_version(monkeypatch):
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", IMPROC_VERSIONS[0])           # any other is a problem of its own
+
+
+def test_another_bioformats_is_a_problem_of_the_environment(site, monkeypatch, right_version):
+    env = site.api.environment()                 # ImProc 1.4.1 names no file: nothing is said
+    assert env["ok"] is True and not any(key.startswith("bioformats_") and key != "bioformats_jar" for key in env)
+    monkeypatch.setenv("FAKE_IMPROC_JAR", "tested")
+    env = site.api.environment()
+    assert env["ok"] is True and env["bioformats_jar_is_the_tested_file"] is True and env["bioformats_tested"] == "9.0.0"
+    monkeypatch.setenv("FAKE_IMPROC_JAR", "another")
+    env = site.api.environment()
+    assert env["ok"] is False and env["bioformats_jar_is_the_tested_file"] is False and env["java_and_bioformats_present"] is True
+    assert len(env["problems"]) == 1 and "tested with (Bio-Formats 9.0.0)" in env["problems"][0] and env["bioformats_jar"] in env["problems"][0]
+    monkeypatch.setenv("FAKE_IMPROC_JAR", "unread")           # not known: neither a "yes" nor a "no"
+    env = site.api.environment()
+    assert env["ok"] is False and "bioformats_jar_is_the_tested_file" not in env and "is not known" in env["problems"][0]
+
+
+def test_a_missing_second_reader_is_named(site, monkeypatch, right_version):
+    monkeypatch.setenv("FAKE_IMPROC_READERS", ".lif=os")
+    assert "second_readers_missing" not in site.api.environment()
+    monkeypatch.setenv("FAKE_IMPROC_READERS", ".lif=os,.lsm=no_such_reader,.czi=json")
+    env = site.api.environment()
+    missing = env["second_readers_missing"]
+    assert set(missing) == {"meaning", ".lsm", ".czi"} and "No module named 'no_such_reader'" in missing[".lsm"][0]
+    assert missing[".czi"] == ["json: pip install json"]         # there, and too old
+    assert env["ok"] is True and env["problems"] == []           # ImProc converts, and says of each image what confirmed it
+
+
+def test_an_image_says_whether_a_second_reader_gave_its_pixels(site, monkeypatch):
+    why = "czifile is not installed or cannot be loaded"
+    monkeypatch.setenv("FAKE_IMPROC_SECOND", json.dumps({
+        "a_s1": {"status": "identical", "reason": ""}, "a_s2": {"status": "not compared", "reason": why}, "a_s4": {"status": "identical"}}))
+    site.source("a", ["s1", "s2", "s3", "s4"])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    names = {e["out_base"]: e for e in site.api.read_records(site.config, "series_status")["series"]}
+    found = {base: (e["second_decode"], e.get("second_decode_reason")) for base, e in names.items()}
+    assert found == {"a_s1": ("identical", None), "a_s2": ("not compared", why), "a_s3": ("not recorded", None), "a_s4": ("identical", None)}
+    assert run["exit_code"] == 0 and run["series"]["second_decode_of_verified_ok"] == {"identical": 2, "not compared": 1, "not recorded": 1}
+    # an OME-TIFF that is not the one of the record: what confirmed the other one is not said of it
+    with open(names["a_s4"]["ome_tiff"], "ab") as fh:
+        fh.write(b"x")
+    status = site.api.read_records(site.config, "series_status")
+    entry = next(e for e in status["series"] if e["out_base"] == "a_s4")
+    assert entry["verified"] is False and "second_decode" not in entry
+    assert status["second_decode_of_verified_ok"]["identical"] == 1
+
+
+def test_the_check_of_one_series_passes_the_warning_on(site, monkeypatch):
+    site.source("a", ["s1"])
+    site.configure()
+    site.api.convert(site.config, wait_seconds=WAIT)
+    entry = site.api.read_records(site.config, "series_status")["series"][0]
+    args = (entry["source"], 0, entry["ome_tiff"], os.path.join(site.root, "check"))
+    assert "warnings" not in site.api.verify_series(*args, wait_seconds=WAIT)
+    monkeypatch.setenv("FAKE_IMPROC_JAR", "another")
+    one = site.api.verify_series(*args, wait_seconds=WAIT)
+    assert one["exit_code"] == 0 and one["warnings"]["lines_total"] == 1 and "Bio-Formats 8.0.0" in one["warnings"]["lines"][0]
+    assert "1 line(s) of ImProc limit this result" in one["exit_code_meaning"]
