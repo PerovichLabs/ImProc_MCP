@@ -33,6 +33,9 @@ SERVER = os.environ.get("IMPROC_MCP_REAL_SERVER")
 pytestmark = pytest.mark.skipif(not SERVER, reason="IMPROC_MCP_REAL_SERVER is not set: no real ImProc to test with")
 
 IMPROC_VERSIONS = ("1.4.1", "1.4.0", "1.3.1")         # one of them must be installed; the server is for the first one
+# A version of ImProc that is being prepared, for example "1.5.0", when the environment has one: the server is not for it, and says so
+PREPARED = os.environ.get("IMPROC_MCP_REAL_PREPARED")
+RIGHT = (IMPROC_VERSIONS[0],) + ((PREPARED,) if PREPARED else ())            # these give every image its pixel size
 # The commit of the ImProc clone under test (the workflow sets it from the clone at the tag); the records must
 # then name it. Without it the records may name any commit, or none (ImProc installed from a wheel: "git None"),
 # and run.log must name the same. With the value "none" (the workflow's wheel install) they must name none.
@@ -115,6 +118,9 @@ def only_the_version_is_a_problem(env):
     assert env["matrix_calculation_works"] is True
     if env["improc_version"] == IMPROC_VERSIONS[0]:
         assert env["ok"] is True and env["problems"] == []
+    elif env["improc_version"] == PREPARED:
+        assert env["ok"] is False
+        assert env["problems"] == [f"ImProc {PREPARED} is installed; this server is for ImProc {IMPROC_VERSIONS[0]}"]
     else:
         assert env["ok"] is False and len(env["problems"]) == 1
         assert env["problems"][0].startswith(f"ImProc {env['improc_version']} is installed; this server is for ImProc 1.4.1")
@@ -124,7 +130,7 @@ def only_the_version_is_a_problem(env):
 def plain(job):
     """Whether a run is a plain success, or would be one but for an earlier ImProc, which the answer then names."""
     reasons = job["exit_code_meaning"].split("NOT A PLAIN SUCCESS: ")[1:]
-    if job["improc_version"] == IMPROC_VERSIONS[0]:
+    if job["improc_version"] in RIGHT:
         assert "improc_version_problem" not in job
         return job["plain_success"] is True and not reasons
     assert job["plain_success"] is False and "converts some images wrongly with the status ok" in job["improc_version_problem"]
@@ -138,7 +144,7 @@ def test_environment(real):
 
     env = real.talk(work)
     print(show(env))
-    assert env["improc_version"] in IMPROC_VERSIONS and env["java_and_bioformats_present"] is True
+    assert env["improc_version"] in (*IMPROC_VERSIONS, PREPARED) and env["java_and_bioformats_present"] is True
     only_the_version_is_a_problem(env)
     assert env["roots"] == [real.root]
     # the server was started by its path: ImProc's Python is the one of that environment
@@ -166,14 +172,14 @@ def test_the_words_that_the_server_looks_for(real):
         return await call("improc_environment")
 
     env = real.talk(work)
-    if env["improc_version"] != IMPROC_VERSIONS[0]:
+    if env["improc_version"] not in RIGHT:
         pytest.skip(f"the words are those of ImProc {IMPROC_VERSIONS[0]}")
     code = "import improc, lmproc, os; print(*(os.path.dirname(os.path.abspath(m.__file__)) for m in (improc, lmproc)), sep='\\n')"
     folders = subprocess.run([env["executable"], "-I", "-c", code], capture_output=True, text=True, check=True).stdout.splitlines()
     texts = set().union(*map(texts_of, folders))
     begins, parts = "the source file ", ("is incomplete", "cannot be converted as it is")      # put together in lmproc/complete.py
     assert (api.CUT_LINE, api.WHOLE_LINE) == tuple(begins + part for part in parts)
-    words = [begins + "{}: {}", *parts, api.SUSPECT_LINE, "series not converted", api.HEAP_MAY_FAIL, *api.IN_THE_RECORDS, api.OWN_ERROR,
+    words = [begins + "{}: {}", *parts, api.SUSPECT_LINE, "series not converted", api.HEAP_MAY_FAIL, api.TABLE_NOT_WRITTEN, *api.IN_THE_RECORDS, api.OWN_ERROR,
              api.OWN_STOP, api.EARLIER_RUN, "provenance manifest: ", "NOT rendered because their conversion is not verified",
              "render: no PNG of ", ": not-verified (", "conversion status ", api.REPLACED_LINE, "status {}", "WARNING convert: ",
              "qa_full_run: WARNING: ", "  WARNING the source: ", "  pixels of the source: NOT CONFIRMED", "; the checked file has none",
@@ -376,7 +382,7 @@ def test_an_output_with_another_size(real):
         job, log, status = real.talk(work)
     finally:
         os.truncate(victim, size)
-    of_141 = job["improc_version"] == IMPROC_VERSIONS[0]
+    of_141 = job["improc_version"] in RIGHT
     assert job["state"] == "finished" and job["exit_code"] == (1 if of_141 else 0), show(job)
     assert job["plain_success"] is False and "OUTPUT CHANGED: of 1 series" in job["exit_code_meaning"]
     assert [r["status"] for r in log["rows"]].count("OUTPUT_CHANGED") == (1 if of_141 else 0)
@@ -535,7 +541,7 @@ def test_the_pixel_size_of_a_made_up_palm_image(tmp_path):
     job, entry, check, overview = palm.talk(work)
     assert job["exit_code"] == 0 and plain(job) and job["series"]["verified_ok"] == 1, job["exit_code_meaning"]
     assert check["exit_code"] == 0, check["exit_code_meaning"]
-    right = entry["improc_version"] == IMPROC_VERSIONS[0]
+    right = entry["improc_version"] in RIGHT
     assert pixel_size(entry) == pytest.approx(made_up_czi.RIGHT_UM if right else made_up_czi.CAMERA_PIXEL_UM)
     assert ("converted_by_earlier_version" in overview) is not right
 
@@ -575,7 +581,7 @@ def test_an_upgrade_from_an_earlier_version(tmp_path):
     assert job["exit_code"] == 1 and "ImProc says: STOPPED: ImProc 1.4.0 or an earlier version wrote the catalogue" in job["exit_code_meaning"]
     # step 2: the catalogue of the earlier version does not hold the size that a .czi states; the pixel sizes are not confirmed
     job, status, czi = run("convert")
-    assert job["exit_code"] == 0 and job["improc_version"] == IMPROC_VERSIONS[0] and job["plain_success"] is False
+    assert job["exit_code"] == 0 and job["improc_version"] in RIGHT and job["plain_success"] is False
     assert any("could not be confirmed" in line for line in job["warnings"]["lines"])
     assert status["converted_by_earlier_version"]["series_total"] == n
     # step 3, first the catalogue alone: both images are named, and their records still say ok
@@ -589,7 +595,7 @@ def test_an_upgrade_from_an_earlier_version(tmp_path):
     assert job["series"]["records_written_by_this_job"] == {"ok": 1, "WRONG_PIXEL_SIZE": 1}
     assert czi["gone.czi"]["status"] == "WRONG_PIXEL_SIZE" and czi["gone.czi"]["verified"] is False
     entry = czi["made_up_palm.czi"]
-    assert entry["verified"] is True and entry["improc_version"] == IMPROC_VERSIONS[0] and pixel_size(entry) == pytest.approx(right)
+    assert entry["verified"] is True and entry["improc_version"] in RIGHT and pixel_size(entry) == pytest.approx(right)
     # the images that were right stay as they are
     assert status["verified_ok"] == n - 1 and status["converted_by_earlier_version"]["series_total"] == n - 2
     # a new catalogue does not hold the image without a source file: only the lines of the run name it

@@ -655,6 +655,9 @@ OME-TIFF: it is right with ImProc 1.4.1, and with an earlier version the answers
 on words that ImProc writes into its lines and tables; with 1.4.1, one test looks for each of them in the code of ImProc, so that a
 change of one is found.
 
+`IMPROC_MCP_REAL_PREPARED` names a version of ImProc that is being prepared, when the environment has one: the tests then run with it,
+and `improc_environment` must still say that the server is not for it.
+
 The last test goes through [After an upgrade of ImProc](#after-an-upgrade-of-improc) with outputs of a real earlier version. It is
 skipped unless `IMPROC_MCP_REAL_EARLIER` holds a folder with that version, beside ImProc 1.4.1 in the environment:
 

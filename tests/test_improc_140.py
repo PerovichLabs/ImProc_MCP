@@ -467,6 +467,22 @@ def test_a_warning_about_the_java_heap_that_did_not_come_true(site):
     assert "NOT A PLAIN SUCCESS" not in run["exit_code_meaning"]
 
 
+def test_a_table_of_hashes_that_could_not_be_written(site):
+    """ImProc names it, and it changes no image: the line is given, and the run is a plain success all the same."""
+    site.source("a", ["s1"])
+    table = f"content_hashes.csv cannot be written (PermissionError). {api.TABLE_NOT_WRITTEN}"
+    site.configure(fake_warnings=[table])
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["warnings"]["lines"] == ["WARNING convert: " + table] and run["plain_success"] is True
+    assert "NOT A PLAIN SUCCESS" not in run["exit_code_meaning"]
+    # beside a warning that counts, the number is that of the ones that count
+    with open(site.config, "a", encoding="utf8") as fh:
+        fh.write(f"fake_warnings: {json.dumps([table, 'a run manifest of the output folder cannot be read'])}\n")
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["warnings"]["lines_total"] == 2 and run["plain_success"] is False
+    assert "ImProc gave 1 warning(s)" in run["exit_code_meaning"] and "of its 2 lines the others are" in run["exit_code_meaning"]
+
+
 def test_marked_files_are_explained_once(site):
     site.source("a", ["s1"], check="ends in zeros")
     site.configure()
