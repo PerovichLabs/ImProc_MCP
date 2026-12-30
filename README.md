@@ -490,8 +490,9 @@ after a later run on the same `work_dir`, when a conversion record could not be 
 (`RECORD_OUTSIDE_ROOTS`), when the table of the series or that of the checked source files (`series.unknown`) could not be read, and
 when the console output could not be read, unless something else shows already that the run was no plain success. A run without the
 catalogue step (`steps="convert"`) does not repeat what an earlier catalogue left out, except `series_with_too_long_paths` and,
-since ImProc 1.4.1, the number of series without a date (then `plain_success` is `false` too); `improc_read_records`
-(`what=overview`) names all of it.
+since ImProc 1.4.1, the number of series without a date (then `plain_success` is `false` too). When that catalogue lacks source files
+or folders that could not be opened or searched, `exit_code_meaning` of a run of `convert` says how many, and `plain_success` is
+`false`; `improc_read_records` (`what=overview`) names all of it.
 
 `improc_check_sources` knows the structure of some formats only. In `.oib` files it looks only for zeros at the end; without them it
 counts these files as `not checked`, which says nothing about them. Before version 1.4.1 it does the same with `.oir` and `.oif`

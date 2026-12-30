@@ -267,6 +267,13 @@ DOUBTS = {"other_pixel_sizes": "ANOTHER PIXEL SIZE IN A COPY: for {n} series the
                                  "other files (see recordings_in_doubt)"}
 EARLIER_IMPROC = NOT_PLAIN + ("ImProc {version} ran, an earlier version that converts some images wrongly without a word (see "
                               "improc_version_problem)")
+# a run of convert without the step catalog: files that the catalogue lacks are not converted, and no count shows it
+EARLIER_CATALOGUE = NOT_PLAIN + ("THE EARLIER CATALOGUE THAT THIS RUN USED LACKS PART OF THE SOURCES: {what}. This run did not look at them "
+                                 "again; improc_read_records with what=overview names them")
+NOT_IN_CATALOGUE = (("unreadable_source_files", "{n} source file(s) that could not be opened"),
+                    ("source_files_without_pixel_data", "{n} source file(s) without their pixel files"),
+                    ("source_files_taken_for_thumbnails", "{n} source file(s) taken for thumbnails"),
+                    ("folders_not_read", "{n} folder(s) that were not searched"))
 LEFT_OUT_UNKNOWN = NOT_PLAIN + "what the catalogue left out is not known: a table cannot be read (see not_taken_in_unknown)"
 # what source_check names beside exit code 0 when no run converted it, for example of an earlier run
 CHECK_REASONS = {"incomplete": "{n} source file(s) were incomplete, or not convertible as they are, when a run with convert "
@@ -1178,6 +1185,18 @@ class Api:
         if "not_taken_in_unknown" in found and out["ok"] and out["plain_success"] is not None:
             out["plain_success"] = False
             out["exit_code_meaning"] += LEFT_OUT_UNKNOWN
+        if out["ok"] and not stale and "convert" in steps and "catalog" not in steps:
+            try:
+                earlier = records.not_taken_in(work, ("catalog_files.csv", "access_denied.csv"))
+            except records.RecordError as err:
+                earlier = {}
+                out["exit_code_meaning"] += LEFT_OUT_UNKNOWN
+                out.update(not_taken_in_unknown=str(err), plain_success=False)
+            lacks = "; ".join(text.format(n=earlier[key].get("source_files_total") or earlier[key].get("folders_total"))
+                              for key, text in NOT_IN_CATALOGUE if key in earlier)
+            if lacks:
+                out["plain_success"] = False
+                out["exit_code_meaning"] += EARLIER_CATALOGUE.format(what=lacks)
         if missed and state == FINISHED and code in (0, 1):
             nothing_else = code == 1 and out.get("series", {}).get("to_convert") == 0
             out["exit_code_meaning"] += (

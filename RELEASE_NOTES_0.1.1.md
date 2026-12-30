@@ -25,6 +25,8 @@ is not named here.
   wrong one. 0.1.0 called such a run a plain success. The answers now name these
   files under `other_pixel_sizes` and `recordings_in_doubt`, found in the tables
   of the catalogue, and `plain_success` is false after every run on it.
+- A run of the step `convert` alone is no plain success when the earlier catalogue that it uses lacks source files or folders that
+  could not be opened or searched. The answer says how many; before, it said nothing.
 
 - The answer of `improc_qa` with exit code 0 now says what the check of ImProc 1.4.1 does not
   notice: a source file that is gone or cut short since the run, and a missing
