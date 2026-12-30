@@ -253,6 +253,11 @@ NOTHING_MADE = (NOT_PLAIN + "{which}: there is no current PNG, figure or table o
 OF_ANOTHER_FILE = (". A PNG, figure or table under the name of a series with status RECORD_OF_ANOTHER_SOURCE can show "
                    "the other source file, or an earlier state of this one, and is not to be taken for this series (see "
                    "record_source in improc_read_records what=series_status)")
+# What the catalogue shows against images that are converted all the same. ImProc 1.4.1 does not say it, a later one in the step catalog only
+DOUBTS = {"other_pixel_sizes": "ANOTHER PIXEL SIZE IN A COPY: for {n} series the catalogue names another source file with the same pixels and "
+                               "another pixel size (see other_pixel_sizes)",
+          "recordings_in_doubt": "RECORDINGS THAT CAN BE INCOMPLETE: {n} .oir files begin with the same file as another one and go on in "
+                                 "other files (see recordings_in_doubt)"}
 EARLIER_IMPROC = NOT_PLAIN + ("ImProc {version} ran, an earlier version that converts some images wrongly without a word (see "
                               "improc_version_problem)")
 LEFT_OUT_UNKNOWN = NOT_PLAIN + "what the catalogue left out is not known: a table cannot be read (see not_taken_in_unknown)"
@@ -384,6 +389,12 @@ def has_the_fault(version: str) -> bool:
     """Whether this version of ImProc is known to convert some images wrongly with the status ok."""
     number = re.match(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", version)       # "1.4" is 1.4.0, "1.4.1rc1" counts as 1.4.1
     return bool(number) and tuple(int(n or 0) for n in number.groups()) < RIGHT_IMAGES_SINCE
+
+
+def doubts_of_the_catalogue(work: str) -> dict:
+    """What the present catalogue says against images that are converted all the same: the keys of DOUBTS that there are."""
+    found = {"other_pixel_sizes": records.other_pixel_sizes(work), "recordings_in_doubt": records.recordings_in_doubt(work)}
+    return {key: part for key, part in found.items() if part}
 
 
 def other_version(version: str) -> str:
@@ -1084,19 +1095,16 @@ class Api:
         except records.RecordError as err:
             found = {"not_taken_in_unknown": str(err)}
         out.update(found)
-        # ImProc warns of it in the step catalog only; the image is the same after a run of the other steps
+        # an image is no better after a run without the step catalog
         try:
-            sizes = records.other_pixel_sizes(work)
+            doubts = doubts_of_the_catalogue(work)
         except records.RecordError:            # said above when it is a table of this job
-            sizes = {}
-        if sizes:
-            out["other_pixel_sizes"] = sizes
-            if out["ok"] and not stale:
-                out["plain_success"] = False
-                if state == FINISHED and "catalog" not in steps:
-                    out["exit_code_meaning"] += NOT_PLAIN + (
-                        f"ANOTHER PIXEL SIZE IN A COPY: for {sizes['series_total']} series the catalogue names another source file with the "
-                        "same pixels and another pixel size (see other_pixel_sizes)")
+            doubts = {}
+        out.update(doubts)
+        if doubts and out["ok"] and not stale:
+            out["plain_success"] = False
+            for key, part in doubts.items() if state == FINISHED else ():
+                out["exit_code_meaning"] += NOT_PLAIN + DOUBTS[key].format(n=part.get("series_total") or part.get("source_files_total"))
         # images that are not converted although exit code 0 can stand beside them
         missed = [(n, what, key) for n, what, key in (
             (found.get("series_without_a_date", {}).get("series_total", 0),
@@ -1485,9 +1493,7 @@ class Api:
                 entries = records.series_status(work, self.roots)
                 out["series"] = records.count_status(entries)
                 out.update(by_earlier_version(entries))
-                sizes = records.other_pixel_sizes(work)
-                if sizes:
-                    out["other_pixel_sizes"] = sizes
+                out.update(doubts_of_the_catalogue(work))
                 check = records.source_check(work, entries)
                 if check:
                     out["source_check"] = check

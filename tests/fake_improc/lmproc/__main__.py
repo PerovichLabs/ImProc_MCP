@@ -283,7 +283,8 @@ def catalog(cfg, work):
                     found.append([path, "", "unreadable", f"no image series in the container ({os.path.getsize(path)} "
                                   "B; stand-in)", ""])
                     continue
-                found.append([path, len(listed), "raw", "", ""])
+                found.append([path, len(listed), "raw", "another .oir begins with the same file and goes on in other files: one of them can be "
+                              "incomplete" if os.environ.get("FAKE_IMPROC_OTHER_FILES") else "", ""])
                 session = os.path.join(cfg["output_root"], os.path.splitext(name)[0])
                 for i, series in enumerate(listed):
                     base = f"{os.path.splitext(name)[0]}_{series['name']}"

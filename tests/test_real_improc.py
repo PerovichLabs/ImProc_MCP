@@ -189,7 +189,7 @@ def test_the_words_that_the_server_looks_for(real):
              "output_bytes", "pixel_size_compared_later", records.SOURCE_REFUSED, records.SUSPECT_REFUSED, records.NOT_CONVERTED, records.WRONG_PIXEL_SIZE, records.CUT_PHOTO,
              *records.LOOK_AT, records.NO_DATE, records.TOO_LONG, records.OTHER_PART]
     if env["improc_version"] == PREPARED:              # words that no released version has yet
-        words += [api.TABLE_NOT_USED[1], records.OTHER_SIZE, "duplicate_check"]
+        words += [api.TABLE_NOT_USED[1], records.OTHER_SIZE, "duplicate_check", records.OTHER_FILES]
     assert [w for w in words if not any(w in text for text in texts)] == []
     for pattern in (api.UNDATED, api.STOP_LINE):
         assert any(pattern.match(text.replace("{}", "3")) for text in texts), pattern.pattern
@@ -546,6 +546,26 @@ def test_the_pixel_size_of_a_made_up_palm_image(tmp_path):
     right = entry["improc_version"] in RIGHT
     assert pixel_size(entry) == pytest.approx(made_up_czi.RIGHT_UM if right else made_up_czi.CAMERA_PIXEL_UM)
     assert ("converted_by_earlier_version" in overview) is not right
+
+
+def test_a_copy_that_states_another_pixel_size(tmp_path):
+    """ImProc converts one of two files with the same pixels; 1.4.1 says nothing of the other size."""
+    archive = Real(tmp_path, "made_up_palm.czi")
+    made_up_czi.write(os.path.join(archive.data, "other_size.czi"), camera_pixel_um=0.2)
+
+    async def work(call):
+        await call("improc_new_config", config_file=archive.config, sources=[archive.data], output_root=archive.out, timezone="Etc/UTC")
+        return [await ended(call, await call("improc_convert", config_file=archive.config, steps=steps, wait_seconds=50))
+                for steps in ("catalog,convert", "convert")]
+
+    jobs = archive.talk(work)
+    if jobs[0]["improc_version"] not in RIGHT:
+        pytest.skip("an earlier version gives such an image a wrong size, and its runs are no plain success anyway")
+    for job in jobs:
+        assert job["exit_code"] == 0 and job["ok"] is True and job["plain_success"] is False
+        assert job["other_pixel_sizes"]["series_total"] == 1 and "ANOTHER PIXEL SIZE IN A COPY" in job["exit_code_meaning"]
+        assert "0.02 um" in job["other_pixel_sizes"]["series"][0]["duplicate_check"]
+
 
 
 @pytest.mark.skipif(not EARLIER, reason="IMPROC_MCP_REAL_EARLIER is not set: no earlier ImProc to upgrade from")

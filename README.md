@@ -452,9 +452,12 @@ ImProc before 1.4.1 converted them; [After an upgrade of ImProc](#after-an-upgra
 
 `other_pixel_sizes` names the source files that the catalogue leaves out as copies although they state another pixel size than the file
 with the same pixels that is converted: nothing in the records tells which size is right. It is there after every run on that
-catalogue and in `what=overview`, where ImProc records it (1.4.1 does not).
+catalogue and in `what=overview`. `recordings_in_doubt` does the same for long `.oir` recordings that begin with the same file and go
+on in different ones: one of them can be incomplete, and ImProc can have converted that one. ImProc 1.4.1 says neither; the server
+finds both in the tables of its catalogue. It compares the further files of an `.oir` by their number and size only.
 
-`plain_success` is true only for exit code 0 without all of the following: a copy that states another pixel size; a version of ImProc before 1.4.1; a warning in the
+`plain_success` is true only for exit code 0 without all of the following: a copy that states another pixel size, or a recording in
+doubt; a version of ImProc before 1.4.1; a warning in the
 console output of the job (but for the one about Java memory); a source file that is incomplete or marked; a record with a warning;
 a record of which the OME-TIFF is missing or has another number of bytes than the record says; a source file that the step `report`
 found changed or replaced since the conversion (`RECORD_OF_ANOTHER_SOURCE`); a series without a verified OME-TIFF in a run of
