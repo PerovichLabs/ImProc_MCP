@@ -343,7 +343,7 @@ def test_the_sizes_of_copies_are_compared_for_an_improc_that_does_not_say_it(tmp
         return {"path": path, "series": number, "name": f"Image {number}", "action": "skip:duplicate-series" if of else "convert", "duplicate_of": of,
                 "physical_size_x_um": size, "physical_size_y_um": size, "physical_size_z_um": ""}
     rows = [series("a.czi", 0, "0.1"), series("a.czi", 1, "0.1"), series("a.czi", 2, ""), series("a.lif", 0, "0.5"),
-            series("b.czi", 0, "0.2", "a.czi::s0"), series("c.czi", 0, "0.10000000000000001", "a.czi::s1"), series("d.czi", 0, "0.1", "a.czi::s2"),
+            series("b.czi", 0, "0.2", "a.czi::s0"), series("c.czi", 0, "0.1000000001", "a.czi::s1"), series("d.czi", 0, "0.1", "a.czi::s2"),
             series("b.lif", 0, "0.4", "a.lif::Image 0"), series("e.czi", 0, "0.3", "gone.czi::s0"),
             {**series("f.czi", 0, "0.3"), "duplicate_of": "DIFFERENT-PIXELS: same key as a.czi::s0 (kept)"}]
     table(tmp_path, "catalog_series.csv", rows)

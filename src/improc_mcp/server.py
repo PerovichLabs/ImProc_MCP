@@ -89,7 +89,8 @@ def build(api: Api) -> MCPServer:
         <output_root>/_pipeline, config_dir to the folder of config_file. timezone is an IANA name: the zone the
         microscope computers were set to. output_root, work_dir and config_dir must lie outside every source
         folder, or ImProc refuses each run: a config_file beside the images needs a config_dir elsewhere. No source
-        folder may lie inside output_root: ImProc leaves out the subfolders of such a source folder."""
+        folder may lie inside output_root: ImProc leaves out the subfolders of such a source folder. Give each
+        configuration an output_root of its own. No tool changes a configuration later: a person edits the file."""
         return await call(api.new_config, config_file, sources, output_root, timezone, work_dir, config_dir)
 
     @mcp.tool(**hints("Catalogue the source folders", read_only=False, destructive=True))
@@ -107,20 +108,19 @@ def build(api: Api) -> MCPServer:
         steps: comma-separated from catalog, convert, render, analyse, report. The default writes no
         reports/summary.json and no reports/conversion_log.csv: the report step writes them.
         jobs: source files converted at the same time, each in its own process with its own Java virtual
-        machine (ImProc's --jobs; workers = the smaller of jobs and the number of files). It does not split
-        the series of one file: one file with many series uses one worker whatever jobs is. Memory use is that
-        of one conversion times the number of workers. match / match_base / limit restrict the series, as
-        ImProc's options --match, --match-base, --limit do. force converts again what is already converted.
-        A run that is started again skips the series already verified. Exit code 1: at least one series failed, a
-        source file or folder could not be read, an output path is too long, or nothing was selected (the answer says
-        which; for the series see improc_read_records what=series_status, and what=run_log with name=ERROR). A source
-        file that is cut short, lacks a file that belongs to it or cannot be converted as it is (see reason) is refused
-        as a whole, status REFUSED_INCOMPLETE_SOURCE, exit code 1: copy it again, with all that belongs to it, or do what
-        reason says instead; no crash. A file marked
-        "ends in zeros" or "not closed" is converted with status ok and exit code 0, and planes of it can be wrong: the
-        answer then holds plain_success false and source_check.to_look_at. Images of which ImProc reads no acquisition
-        date are not converted, and the exit code does not count them, unless the configuration says undated.action:
-        convert (see series_without_a_date in the answer)."""
+        machine; the series of one file are not split. Memory use: one conversion times the workers.
+        match: a regular expression (no * or ? wildcard), searched anywhere in the path of the source file, upper and
+        lower case alike; put \\ before . ( ) [ ] + and \\, for example im1\\.czi$. match_base: the same for out_base.
+        limit: only the first N series of the selection, also those converted already: for a trial, not for batches.
+        force converts again what is already converted; without it verified series are skipped. Exit code 1: a series
+        failed, a source file or folder could not be read, an output path is too long, or nothing was selected (the answer
+        says which; see improc_read_records what=series_status). A source file that is cut short, lacks a file that
+        belongs to it or cannot be converted as it is (see reason) is refused as a whole, status
+        REFUSED_INCOMPLETE_SOURCE: copy it again, with all that belongs to it, or do what reason says. A file marked "ends
+        in zeros" or "not closed" is converted with status ok, and planes of it can be wrong: the answer then holds
+        plain_success false and source_check.to_look_at. Images without an acquisition date are not converted, and the
+        exit code does not count them, unless the configuration says undated.action: convert (see
+        series_without_a_date)."""
         return await call(api.convert, config_file, steps, jobs, match, match_base, limit, force, wait_seconds)
 
     @mcp.tool(**hints("Check an output folder against its manifests", read_only=True))
@@ -172,7 +172,8 @@ def build(api: Api) -> MCPServer:
                         limit: int | None = None, wait_seconds: float = 20) -> dict:
         """Run ImProc's check of a full run (python -m lmproc.tools.qa_full_run): was every series in scope
         converted and analysed. It is meant for a run of the steps catalog, convert, render, analyse; the report
-        step is not needed (without the tables of analyse it ends NOT VERIFIED with exit code 1). Refused while a
+        step is not needed (without the tables of analyse it ends NOT VERIFIED with exit code 1). After a run with match,
+        match_base or limit (see improc_convert) give the same here: without them every series is checked. Refused while a
         run is going on in the same work_dir. Returns a job."""
         return await call(api.qa, config_file, match, match_base, limit, wait_seconds)
 
@@ -226,7 +227,7 @@ def build(api: Api) -> MCPServer:
         summary (reports/summary.json); conversion_log (reports/conversion_log.csv): both are written by the
           report step only, not by the default steps catalog,convert of improc_convert;
         catalog_files; catalog_series; run_config (run_config.used.yaml);
-        run_log (last `limit` lines; with name every line of the log that holds this text, for example ERROR);
+        run_log (last `limit` lines; with name every line of all runs that holds this text, for example ERROR);
         reports (file list); report_table (name = a .csv in reports).
         Tables are returned as written, `limit` rows from `offset` (500 at most, and no more than fit into one
         answer): when the answer holds next_offset, rows are left; ask again with offset=next_offset."""

@@ -295,8 +295,11 @@ def catalog(cfg, work):
                                  "out_tif": os.path.join(session, "ome", base + ".ome.tif")})
     with open(os.path.join(work, "catalog_files.csv"), "w", encoding="utf8", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["path", "n_series", "file_class", "reason", "converted_copy"])
+        same = bool(os.environ.get("FAKE_IMPROC_SAME_PIXEL_FILES"))      # a copy of the kind .oif: equal pixel files, another header
+        writer.writerow(["path", "n_series", "file_class", "reason", "converted_copy"] + ["canonical_copy", "duplicate_relation"] * same)
         writer.writerows(found)
+        if same:
+            writer.writerow([found[0][0] + "2", 1, "skip", "", "", found[0][0], "same-pixels-different-header"])
     with open(os.path.join(work, "catalog_series.csv"), "w", encoding="utf8", newline="") as fh:
         copies = [row for row in rows if row["action"] == "skip:duplicate-series"] if os.environ.get("FAKE_IMPROC_OTHER_SIZE") else []
         for row in copies:                 # as an ImProc after 1.4.1 says it

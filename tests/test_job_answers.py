@@ -80,6 +80,8 @@ def test_table_of_an_earlier_catalogue_is_not_this_jobs(site):
     assert only["ok"] and "unreadable_source_files" not in only and "catalogue_note" not in only["series"]
     assert only["plain_success"] is False and "LACKS PART OF THE SOURCES: 1 source file(s) that could not be opened." in \
         only["exit_code_meaning"]
+    only = site.api.convert(site.config, steps="render", wait_seconds=WAIT)               # nor has one without convert
+    assert only["ok"] and only["plain_success"] is False and "LACKS PART OF THE SOURCES: 1 source" in only["exit_code_meaning"]
     os.remove(os.path.join(site.data, "cut.fake"))
     assert site.api.catalog(site.config, wait_seconds=WAIT)["ok"]
     assert site.api.convert(site.config, steps="convert", wait_seconds=WAIT)["plain_success"] is True
