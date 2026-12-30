@@ -504,8 +504,7 @@ def test_render_and_analyse(lifetime):
 
 
 def test_what_the_check_of_a_full_run_does_not_notice(tmp_path):
-    """The answer about exit code 0 names these: a table beside a figure and a source file that are gone. When ImProc finds them one
-    day, this test fails and the sentence is to be changed."""
+    """The answer about exit code 0 names these: a table beside a figure and a source file that are gone."""
     small = Real(tmp_path)
 
     async def work(call):
@@ -529,10 +528,11 @@ def test_what_the_check_of_a_full_run_does_not_notice(tmp_path):
     (table, figure, png, *source), run = small.talk(work)
     if run["improc_version"] not in RIGHT:
         pytest.skip("1.4.0 does not miss a PNG of render, 1.3.1 no figure either")
-    assert [qa["exit_code"] for qa, _ in (table, figure, png)] == [0, 1, 1], [qa["exit_code_meaning"] for qa, _ in (table, figure, png)]
+    knows = any('"source_files_not_there"' in line for line in table[0]["console_tail"])        # a version after 1.4.1 that finds the table
+    assert [qa["exit_code"] for qa, _ in (table, figure, png)] == [int(knows), 1, 1], [qa["exit_code_meaning"] for qa, _ in (table, figure, png)]
     assert [check["exit_code"] for _, check in (table, figure, png)] == [1, 1, 1]
     assert source and all(qa["exit_code"] == 0 for qa, _ in source)
-    assert "improc_verify_output names such a file" in table[0]["exit_code_meaning"]
+    assert knows or "improc_verify_output names such a file of the output" in table[0]["exit_code_meaning"]
 
 
 def test_analyse_of_a_series_that_was_never_converted(tmp_path):

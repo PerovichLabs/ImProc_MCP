@@ -76,7 +76,7 @@ VERIFY_SERIES_CODES = {
     1: "not verified: the console names each check that failed in a line that begins with FAIL. That can be the pixels "
        "or only metadata, for example channel names or the pixel size; without such a line the manifest of the check "
        "could not be written",
-    2: "nothing was verified; the console says why. For example a file cannot be read (also an OME-TIFF that is cut very short), "
+    2: "nothing was verified; the console says why. For example a file cannot be read (sometimes also an OME-TIFF that is cut very short), "
        "the source file is incomplete, or it cannot be converted as it is or a second reader finds other pixels in it (both since "
        "ImProc 1.4.1), the series is not there, "
        "ImProc refuses the output folder, the layout of the OME-TIFF or, since 1.4.1, a photo of the slide or its label that "
@@ -93,10 +93,10 @@ QA_CODES = {
        "ImProc 1.4.0 does not see that an OME-TIFF was cut short (what=series_status names it with every version: "
        "OUTPUT_CHANGED), that a source file was changed or that a PNG of render is gone or empty, and in an archive that was "
        "copied after the step catalog it checks the original. ImProc 1.3.1 reads only the status in the records: it does not "
-       "see either that an OME-TIFF or a figure is gone, or that the analysis is of an earlier image. With every version this code "
-       "does not say that the source files are there and whole now, nor that each table is there: the check does not miss the tables "
-       "beside the figures (<base>__..._intensity.csv, ..._t_profile.csv, ..._spectral_windows.csv), the files in meta/ other than the "
-       "conversion.json and most tables in work_dir. improc_verify_output names such a file when it is gone, and "
+       "see either that an OME-TIFF or a figure is gone, or that the analysis is of an earlier image. ImProc 1.4.1 and "
+       "earlier versions do not notice, and say nothing, when one of these is gone: a source file (or it is cut short now), a table "
+       "or .json file beside a figure (<base>__..._intensity.csv, ..._t_profile.csv, ..._spectral_windows.csv), a file in meta/ "
+       "other than the conversion.json, or most of the tables in work_dir. improc_verify_output names such a file of the output, and "
        "improc_check_sources a source file that is cut short",
     1: "not shown to be complete. (1) At least one series in scope was not converted or not analysed, or its OME-TIFF is gone "
        "(since ImProc 1.4.0) or, since 1.4.1, has another number of bytes than its record says or a pixel size that an earlier "
@@ -135,6 +135,7 @@ PIPELINE_KINDS = ("catalog", "convert")
 # check: it is also that of Python and Java for an error, and on Windows that of a process stopped from outside
 RESULT_LINES = {"verify_output": "verify: ", "check_sources": "check_sources: ", "qa": ("qa_full_run: ", '{"scope"'),
                 "verify_series": ("VERIFIED: ", "NOT VERIFIED: ", "VERIFIED AGAINST BIO-FORMATS ALONE: ")}
+QA_NOTES = ". ImProc notes {n} thing(s) that do not change this code, such as a source file that is not there (see console_notes)"
 ALONE = (". Verified against the reading of Bio-Formats alone: no second reader has seen the pixels of the source file (the line NOT "
          "CONFIRMED says why)")
 NO_RESULT = ("the command stopped before its end, with an error of Python or Java or from outside (see console_tail): "
@@ -709,6 +710,11 @@ class Api:
                 out["exit_code_meaning"] += CHECK_WARNED.format(n=len(said))
             if code == 0 and any(line.startswith("VERIFIED AGAINST BIO-FORMATS ALONE: ") for line in console or ()):
                 out["exit_code_meaning"] += ALONE
+        if kind == "qa" and state == FINISHED:             # after ImProc 1.4.1: what is not there and does not change the exit code
+            notes = [middle_out(line) for line in console or () if line.startswith("qa_full_run: note: ")]
+            if notes:
+                out["console_notes"] = notes[:20]
+                out["exit_code_meaning"] += QA_NOTES.format(n=len(notes))
         if kind == "verify_output" and state == FINISHED:
             busy = code in (0, 1) and self._what_was_not_checked(job, out)
             notes = [middle_out(line) for line in console or () if line.startswith(("NOTE: ", "NOT CHECKED: "))]
