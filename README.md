@@ -339,6 +339,10 @@ The answer about a catalogue or conversion counts the series by the status of th
   it. `series_status` gives it for each image as `second_decode`, with the reason of ImProc in `second_decode_reason`. ImProc has a
   second reader for some formats only, so `not compared` alone is no reason for `plain_success: false`; a fault of Bio-Formats in
   such an image is not found by this comparison.
+- Planes whose data are damaged in the source file, as the second reader finds them, make an image fail with ImProc 1.5: status
+  `FAILED_VERIFICATION`, exit code 1, and a `reason` that names the planes and says what to do. ImProc 1.4.2, and 1.5 with
+  `convert.on_incomplete_source: convert`, converts it with a warning (`converted_with_a_warning`), and `plain_success` is false. A damaged
+  plane that both readers decode without an error is not found.
 - `OUTPUT_MISSING` is the status of a series whose record says `ok` and whose OME-TIFF is not there: it was moved, renamed or
   deleted since. `OUTPUT_CHANGED` is that of a series whose OME-TIFF has another number of bytes than its record says, for example
   because a copy of it was stopped. Neither is counted as verified, whatever the exit code of the run says: which steps of ImProc
@@ -481,8 +485,9 @@ others an ImProc before 1.4.1 converted. In the answers of `improc_read_records`
 record, and `converted_by_earlier_version` counts the images of the present catalogue with status `ok` that can be wrong because an
 ImProc before 1.4.1 converted them; [After an upgrade of ImProc](#after-an-upgrade-of-improc) says what to do.
 
-`other_pixel_sizes` names the source files that the catalogue leaves out as copies although they state another pixel size than the file
-with the same pixels that is converted: nothing in the records tells which size is right. It is there after every run on that
+`other_pixel_sizes` names the source files that hold the same pixels as another file and state another pixel size: nothing in the records
+tells which size is right. ImProc up to 1.4.2 converts one of the two and leaves the other one out as a copy; ImProc 1.5 converts both, each
+with its own size (`both_converted` is then true), and the recording is counted twice until one file is named in `exclude_files`. It is there after every run on that
 catalogue and in `what=overview`. `recordings_in_doubt` does the same for long `.oir` recordings that begin with the same file and go
 on in different ones: one of them can be incomplete, and ImProc can have converted that one. ImProc 1.4.1 says neither, and the server
 finds both in the tables of its catalogue; 1.4.2 says both and converts both recordings of such a pair. It compares the further files of an `.oir` by their number and size only.
@@ -539,7 +544,7 @@ These are in no count of series, so the answer of the job and `improc_read_recor
 |---|---|---|
 | `unreadable_source_files` | ImProc could not open the file, or refuses to. The `reason` of each file comes first: since version 1.4.0 it says what to do, for example about the names or the tiles of `.czi` files, or that the file is incomplete. When it holds only an error of Bio-Formats, a file that is cut short can be the cause, for example an `.oib`, or with version 1.3.1 a `.vsi` whose `.ets` file is incomplete: run `improc_check_sources` on it. These files do not get the status `REFUSED_INCOMPLETE_SOURCE`. | 1 |
 | `folders_not_read` | A source folder is not there or cannot be read, for example on a drive that is not connected; or a link in a source folder leads to another folder, which ImProc does not follow, or to nothing (both here since version 1.4.1); or a source folder lies inside `output_root`: ImProc leaves out the subfolders of such a source folder. `error` says which. | 1 (inside `output_root` before 1.4.1: **0**) |
-| `series_without_a_date` | Images for which ImProc read no acquisition date from the file, for example Nikon `.nd2` files (also when the file holds one) and some `.ims` files. ImProc holds them back (action `hold:NODATE`) unless the configuration says `undated.action: convert`. | **0** |
+| `series_without_a_date` | Images for which ImProc read no acquisition date from the file, for example, before ImProc 1.5, Nikon `.nd2` files (also when the file holds one) and some `.ims` files. ImProc holds them back (action `hold:NODATE`) unless the configuration says `undated.action: convert`. | **0** |
 | `series_with_too_long_paths` | Series with an output path of more than 250 characters. Since version 1.4.0 ImProc holds them back and converts the others; when that would be every series, and with ImProc 1.3.1 always, the catalogue step stops instead and nothing is converted. | 1; **0** for a run whose `match` does not select them |
 | `source_files_without_pixel_data` | The file is there and its pixel files are not, for example a `.vsi` without its folder of `.ets` files, or (since ImProc 1.4.0) an `.oif` without its folder; ImProc 1.3.1 counts such an `.oif` as unreadable. `converted_copy` names a file of the same name elsewhere in the sources that the catalogue marks for conversion: a copy, or another image with that name. | **0** |
 | `source_files_taken_for_thumbnails` | ImProc found nothing but 8-bit colour images of at most 1024 x 1024 pixels, which it takes for thumbnails: since version 1.4.1 only with a `.vsi`, and with a `.czi` that gives nothing but the photos of its slide and label; before, with every file. The image can be a real one; for a `.vsi` it can also mean that its `.ets` files hold no image that can be read, and with a version before 1.4.1 also that the `.vsi` itself was cut short. | **0** |

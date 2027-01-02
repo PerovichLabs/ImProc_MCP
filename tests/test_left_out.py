@@ -350,9 +350,29 @@ def test_the_sizes_of_copies_are_compared_for_an_improc_that_does_not_say_it(tmp
     found = records.other_pixel_sizes(str(tmp_path))
     assert found["series_total"] == 3 and [e["source"] for e in found["series"]] == ["b.czi", "d.czi", "b.lif"]
     assert found["series"][0]["duplicate_check"].endswith("a.czi series 0: X 0.2 um here, 0.1 um there; Y 0.2 um here, 0.1 um there")
+    assert found["meaning"] == records.OTHER_SIZE_TEXT and not any(e["both_converted"] for e in found["series"])
     assert "X 0.1 um here, none there" in found["series"][1]["duplicate_check"]
     table(tmp_path, "catalog_series.csv", rows[:4])
     assert records.other_pixel_sizes(str(tmp_path)) == {}
+
+
+def test_copies_with_another_size_that_are_both_converted(tmp_path):
+    """The columns and words of ImProc 1.5, for one series and for a whole file with pixel files of its own. A third file, left out as a copy of
+    the second, has the size of that one and is not named."""
+    sizes = "X 0.2 um here, 0.1 um there; Y 0.2 um here, 0.1 um there"
+    row = {"series": 0, "name": "", "action": "convert", "duplicate_of": "", "duplicate_check": "", "physical_size_x_um": "0.1"}
+    table(tmp_path, "catalog_series.csv", [
+        {**row, "path": "a.czi"}, {**row, "path": "a.oif"}, {**row, "path": "b.oif", "physical_size_x_um": "0.2"},
+        {**row, "path": "b.czi", "physical_size_x_um": "0.2", "duplicate_of": "SAME-PIXELS-OTHER-SIZE: same pixels as a.czi::s0 (kept)",
+         "duplicate_check": f"same pixels, but another pixel size than a.czi series 0: {sizes}"},
+        {**row, "path": "c.czi", "physical_size_x_um": "0.2", "action": "skip:duplicate-series", "duplicate_of": "b.czi::s0"}])
+    table(tmp_path, "catalog_files.csv", [
+        {"path": "a.oif", "duplicate_relation": "", "reason": "Olympus"},
+        {"path": "b.oif", "duplicate_relation": "same-pixels-OTHER-PIXEL-SIZE (kept)",
+         "reason": f"same PIXEL files as a.oif, but another pixel size: both kept; series 0: {sizes}"}])
+    found = records.other_pixel_sizes(str(tmp_path))
+    assert [e["source"] for e in found["series"]] == ["b.czi", "b.oif"] and all(e["both_converted"] is True for e in found["series"])
+    assert found["meaning"] == records.BOTH_SIZES_TEXT and all(e["duplicate_check"].endswith(sizes) for e in found["series"])
 
 
 def test_oir_recordings_of_which_only_the_first_file_is_the_same(tmp_path):

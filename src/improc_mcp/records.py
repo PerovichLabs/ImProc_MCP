@@ -155,7 +155,7 @@ PHOTOS_TEXT = ("photos of the slide or of its label in .czi files of which ImPro
 NO_DATE = "hold:NODATE"            # action of a series without an acquisition date (undated.action: hold, the default)
 NO_DATE_TEXT = ("series that ImProc holds back because it read no acquisition date from the file (catalog_series.csv, action "
                 "hold:NODATE). They are NOT converted, and neither the counts of series nor the exit code count them. The file can "
-                "hold a date all the same: ImProc reads none from a Nikon .nd2, for example. "
+                "hold a date all the same: ImProc before 1.5 reads none from a Nikon .nd2, for example. "
                 "A file that is cut short can give no date either, and nothing says so here: run improc_check_sources on it first. "
                 "To convert them set undated.action: convert in the configuration and run again: they then go to a "
                 "folder whose name begins with NODATE")
@@ -181,6 +181,15 @@ OTHER_SIZE_TEXT = ("two source files hold the same pixels and state different pi
                    "exclude_files of the configuration (a person edits it: no tool does) and "
                    "run the steps catalog,convert, then the others. The image that was made from it stays in its folder and is in no "
                    "count after that: do not use it")
+# ImProc 1.5 converts both. How it says so of a whole file that it opened to compare, in catalog_files.csv
+OTHER_SIZE_FILE = ", but another pixel size: both kept"
+BOTH_SIZES_TEXT = ("two source files hold the same pixels and state different pixel sizes. ImProc converts both, each with its own size and "
+                   "scale bar (entries with both_converted true), and only one can be right: nothing in the records tells which. Compare both "
+                   "with the microscope or its software. Then name the file with the wrong size, with its whole path, in exclude_files of the "
+                   "configuration (a person edits it: no tool does) and run the steps catalog,convert, then the others. The images that were "
+                   "made from it stay in their folder and are in no count after that: do not use them. exclude_files leaves out every image "
+                   "of a file: when the file holds other images, too, leave it in, and do not use the image with the wrong size. Until "
+                   "then, count the recording once: it is in every count of series twice")
 # ImProc takes two files of the kinds with pixel files of their own (.vsi, .oif) for copies when these are equal, and before 1.5 it does
 # not open the second one
 SAME_PIXEL_FILES, SIZES_COMPARED_SINCE = "same-pixels-different-header", (1, 5)
@@ -720,9 +729,9 @@ def _sizes_that_differ(copy: dict, other: dict) -> str:
 
 
 def other_pixel_sizes(work_dir: str, shown: int = 20) -> dict:
-    """The series that the present catalogue leaves out as copies although their file states another pixel size than the one that is
-    converted for them; {} when there is none. ImProc says it in duplicate_check since 1.4.2; for 1.4.1 the sizes in the table are
-    compared here."""
+    """The series whose pixels are those of another file that states another pixel size; {} when there is none. ImProc up to 1.4.2 converts
+    one of the two and leaves the other one out as a copy, 1.5 converts both (both_converted in the entry). It says it in duplicate_check
+    since 1.4.2; for 1.4.1 the sizes in the table are compared here."""
     rows, found, places = table_rows(os.path.join(work_dir, "catalog_series.csv")), [], None
     for row in rows:
         said = row.get("duplicate_check") or ""
@@ -735,11 +744,14 @@ def other_pixel_sizes(work_dir: str, shown: int = 20) -> dict:
                 sizes = _sizes_that_differ(row, other) if other else ""
                 said = f"{OTHER_SIZE}{other['path']} series {other.get('series')}: {sizes}" if sizes else ""
         if said:
-            found.append({"source": row.get("path"), "series": row.get("series"), "duplicate_check": said[:1500]})
+            found.append({"source": row.get("path"), "series": row.get("series"), "duplicate_check": said[:1500],
+                          "both_converted": not (row.get("action") or "").startswith("skip:")})
     for row in table_rows(os.path.join(work_dir, "catalog_files.csv")):          # a whole file that ImProc 1.5 opened to compare
-        if OTHER_SIZE in (row.get("reason") or ""):
-            found.append({"source": row.get("path"), "series": None, "duplicate_check": row["reason"][:1500]})
-    return {"meaning": OTHER_SIZE_TEXT, "series_total": len(found), "series": found[:shown]} if found else {}
+        said = row.get("reason") or ""
+        if OTHER_SIZE in said or OTHER_SIZE_FILE in said:
+            found.append({"source": row.get("path"), "series": None, "duplicate_check": said[:1500], "both_converted": OTHER_SIZE_FILE in said})
+    texts = [text for text, both in ((BOTH_SIZES_TEXT, True), (OTHER_SIZE_TEXT, False)) if any(e["both_converted"] is both for e in found)]
+    return {"meaning": ". ALSO: ".join(texts), "series_total": len(found), "series": found[:shown]} if found else {}
 
 
 def other_channels(work_dir: str, shown: int = 20) -> dict:

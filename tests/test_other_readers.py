@@ -12,7 +12,7 @@ import shutil
 import pytest
 
 from improc_mcp import records
-from improc_mcp.records import LOOK_AT_TEXT, OTHER_FILES_TEXT, OTHER_SIZE_TEXT
+from improc_mcp.records import BOTH_SIZES_TEXT, LOOK_AT_TEXT, OTHER_FILES_TEXT, OTHER_SIZE_TEXT
 from test_job_answers import next_second
 
 WAIT = 50
@@ -153,8 +153,8 @@ def test_a_stop_during_the_figures_does_not_say_that_images_are_missing():
 
 
 def test_what_to_do_names_who_does_it():
-    for text in (OTHER_SIZE_TEXT, OTHER_FILES_TEXT):
-        assert "a person edits it" in text and "do not use it" in text
+    for text in (OTHER_SIZE_TEXT, OTHER_FILES_TEXT, BOTH_SIZES_TEXT):
+        assert "a person edits it" in text and "do not use " in text
     assert "a regular expression" in LOOK_AT_TEXT
 
 
