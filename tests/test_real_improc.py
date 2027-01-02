@@ -598,7 +598,7 @@ def test_a_file_that_lost_bytes_among_its_pixels(tmp_path):
         return await ended(call, await call("improc_convert", config_file=palm.config, wait_seconds=50))
 
     job = palm.talk(work)
-    before = tuple(map(int, job["improc_version"].split(".")[:3])) < (1, 4, 2)
+    before = tuple(map(int, re.findall(r"\d+", job["improc_version"])[:3])) < (1, 4, 2)
     assert job["exit_code"] == int(not before), job["exit_code_meaning"]
     assert ("SOURCE INCOMPLETE" in job["exit_code_meaning"]) is not before
     assert job["series"]["verified_ok"] == int(before)

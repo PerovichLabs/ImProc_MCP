@@ -226,8 +226,8 @@ FILES_OUT_TEXT = ("how many files the catalogue lists and never converts, by cla
                   "and ImProc 1.4.1 when a long .oir goes on in other files than the other: other_pixel_sizes and recordings_in_doubt name such "
                   "pairs when the catalogue shows them")
 DENIED_TEXT = ("folders and links in the sources that ImProc did not search; error says why. It could not read the folder, or "
-               "it is not there, for example on a network drive that is not connected (access_denied.csv). Or it is a link to "
-               "another folder, which ImProc does not follow, or a link that leads to nothing (both here since version 1.4.1). "
+               "it is not there, for example on a network drive that is not connected (access_denied.csv), or, since 1.5, a "
+               "source folder that holds no file. Or it is a link to another folder, which ImProc does not follow, or a link that leads to nothing (both here since version 1.4.1). "
                "Or it lies inside output_root, which ImProc never searches (excluded_paths.csv). Nothing below these folders was "
                "catalogued or converted from there. The catalogue step ends with exit code 1 for them; for one inside "
                "output_root only since version 1.4.1")
