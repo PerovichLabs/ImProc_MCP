@@ -105,7 +105,7 @@ LOOK_AT_TEXT = ("status ok, but not a plain success, which the exit code does no
                 "source_files of which no series is counted there was marked when source_checks.csv was written; its series "
                 "have no verified OME-TIFF, or one that was made from the file in another state, or by an earlier version of "
                 "ImProc that did not find this")
-# ImProc 1.4.1 checks every file of a .czi recording that ZEN divided into several, and says what it found in one of them of the
+# ImProc 1.4.1 and later checks every file of a .czi recording that ZEN divided into several, and says what it found in one of them of the
 # file that stands for the recording. How it names the other one, and what the texts about marked and refused files add then
 OTHER_PART = ", another file of the same recording"
 OTHER_PART_TEXT = (". A .czi recording was divided into several files here, and the damaged file can be another one than the file "
@@ -147,7 +147,7 @@ THUMBNAIL_TEXT = ("vendor files in which ImProc found nothing but 8-bit colour i
                   "itself was cut short. It is NOT converted, and the exit code does not count it. "
                   + SAME_NAME)
 PHOTOS = ("no image is made of it", "there is none in the output")      # in the reason of a .czi whose scans are converted
-PHOTOS_TEXT = ("photos of the slide or of its label in .czi files of which ImProc 1.4.1 makes no image: Bio-Formats does not give "
+PHOTOS_TEXT = ("photos of the slide or of its label in .czi files of which ImProc makes no image since version 1.4.1: Bio-Formats does not give "
                "them, or gives them not as the file holds them, or nothing shows that it gives the whole photo (reason says "
                "which; catalog_files.csv). The scans of the files are catalogued as usual, and the step catalog does not count "
                "the photos in its exit code. A photo that is a series marked to convert gets the status REFUSED_CUT_PHOTO, and "
@@ -168,11 +168,11 @@ TOO_LONG_TEXT = ("series that ImProc holds back because a path of their outputs 
 SKIPPED_TEXT = ("how many series the catalogue leaves out by a rule (catalog_series.csv, column action); they are not "
                 "converted and are in no count of series. skip:thumbnail = a small 8-bit colour image beside other images: since "
                 "ImProc 1.4.1 one in a .vsi (it can be a real one) or a photo of the slide or label in a .czi; before, one in "
-                "any file (it can be a real one, and version 1.4.1 converts it unless it is one of these two), skip:lasx_derived "
+                "any file (it can be a real one, and version 1.4.1 and later ones convert it unless it is one of these two), skip:lasx_derived "
                 "= a product of an analysis in LAS X, skip:duplicate-series = a series with the same pixels in another file "
                 "stands for it (which can itself be held back or fail, or state another pixel size: see other_pixel_sizes), skip:class-not-in-include_classes = left out by "
                 "include_classes in the configuration")
-# in the column duplicate_check of catalog_series.csv, in an ImProc after 1.4.1; and in the answers for 1.4.1
+# in the column duplicate_check of catalog_series.csv, since ImProc 1.4.2; and in the answers for 1.4.1
 OTHER_SIZE = "same pixels, but another pixel size than "
 OTHER_SIZE_TEXT = ("two source files hold the same pixels and state different pixel sizes. ImProc converts one of the two, with its own "
                    "size, and leaves the other one out as a copy (catalog_series.csv, action skip:duplicate-series). Nothing in the records "
@@ -194,7 +194,7 @@ OIR_PART = re.compile(r"(.*)_(\d{5})", re.S)          # the files in which <name
 OTHER_FILES = "another .oir begins with the same file and goes on in other files"
 OTHER_FILES_TEXT = ("long .oir recordings go on in further files (<name>_00001 and so on). These begin with the same file as another one "
                     "in the sources, and their further files are not the same: one of them can lack a file or have one that was cut short, and ImProc 1.4.1 can convert that one and leave the whole one out as a "
-                    "duplicate. "
+                    "duplicate; 1.4.2 converts both, the incomplete one too. "
                     "Its image then has black rows, black planes or fewer planes, and its record says ok all the same. Compare the files with "
                     "those that the microscope saved, copy the incomplete one again or name it, with its whole path, in exclude_files of the configuration "
                     "(a person edits it: no tool does), then run the steps "
@@ -207,9 +207,9 @@ FILES_OUT_TEXT = ("how many files the catalogue lists and never converts, by cla
                   "microscope format is here, beside texts and pictures, and since version 1.4.1 every .oif file when the "
                   "configuration says olympus_oif.enabled: false. derived_tif = every .tif and .tiff, taken for an "
                   "export and not opened. duplicate = another file in the sources stands for this one, because ImProc found the same "
-                  "content or the same pixels in both (it can itself be held back or fail). ImProc 1.4.1 compares neither the pixel sizes nor "
-                  "the files in which a long .oir goes on: other_pixel_sizes and recordings_in_doubt name such pairs when the catalogue "
-                  "shows them")
+                  "content or the same pixels in both (it can itself be held back or fail). It does so also when the two state different pixel sizes, "
+                  "and ImProc 1.4.1 when a long .oir goes on in other files than the other: other_pixel_sizes and recordings_in_doubt name such "
+                  "pairs when the catalogue shows them")
 DENIED_TEXT = ("folders and links in the sources that ImProc did not search; error says why. It could not read the folder, or "
                "it is not there, for example on a network drive that is not connected (access_denied.csv). Or it is a link to "
                "another folder, which ImProc does not follow, or a link that leads to nothing (both here since version 1.4.1). "
@@ -673,7 +673,7 @@ def _sizes_that_differ(copy: dict, other: dict) -> str:
 
 def other_pixel_sizes(work_dir: str, shown: int = 20) -> dict:
     """The series that the present catalogue leaves out as copies although their file states another pixel size than the one that is
-    converted for them; {} when there is none. ImProc after 1.4.1 says it in duplicate_check; for 1.4.1 the sizes in the table are
+    converted for them; {} when there is none. ImProc says it in duplicate_check since 1.4.2; for 1.4.1 the sizes in the table are
     compared here."""
     rows, found, places = table_rows(os.path.join(work_dir, "catalog_series.csv")), [], None
     for row in rows:
@@ -710,7 +710,7 @@ def sizes_not_compared(work_dir: str, shown: int = 20) -> dict:
 
 def recordings_in_doubt(work_dir: str, shown: int = 20) -> dict:
     """The .oir files of the present catalogue that begin with the same file as another one and go on in other files; {} when there is none.
-    ImProc after 1.4.1 says it in the column reason. 1.4.1 compares the first file only and calls one a duplicate of the other: here the
+    ImProc says it in the column reason since 1.4.2. 1.4.1 compares the first file only and calls one a duplicate of the other: here the
     further files that the catalogue lists are compared by their number and size."""
     rows = table_rows(os.path.join(work_dir, "catalog_files.csv"))
     found = {r["path"]: r["reason"][:1500] for r in rows if OTHER_FILES in (r.get("reason") or "")}

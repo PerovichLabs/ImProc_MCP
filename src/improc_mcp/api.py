@@ -94,7 +94,7 @@ QA_CODES = {
        "ImProc 1.4.0 does not see that an OME-TIFF was cut short (what=series_status names it with every version: "
        "OUTPUT_CHANGED), that a source file was changed or that a PNG of render is gone or empty, and in an archive that was "
        "copied after the step catalog it checks the original. ImProc 1.3.1 reads only the status in the records: it does not "
-       "see either that an OME-TIFF or a figure is gone, or that the analysis is of an earlier image. ImProc 1.4.1 and "
+       "see either that an OME-TIFF or a figure is gone, or that the analysis is of an earlier image. ImProc 1.4.2 and "
        "earlier versions do not notice, and say nothing, when one of these is gone: a source file (or it is cut short now), a table "
        "or .json file beside a figure (<base>__..._intensity.csv, ..._t_profile.csv, ..._spectral_windows.csv), a file in meta/ "
        "other than the conversion.json, or most of the tables in work_dir. improc_verify_output names such a file of the output, and "
@@ -113,7 +113,7 @@ QA_CODES = {
        "console then says NOT VERIFIED, and that nothing was checked. The check needs the steps render and analyse, which are "
        "not among the default steps of improc_convert; a copy of an archive is compared with its manifests by "
        "improc_verify_output. (4) Since 1.4.0: only the manifest of this check could not be written (console: 'manifest for "
-       "... not written'). When an earlier version of ImProc made the outputs, ImProc 1.4.1 refuses the step render or analyse "
+       "... not written'). When an earlier version of ImProc made the outputs, ImProc 1.4.1 or later refuses the step render or analyse "
        "alone: run the steps catalog,convert,render,analyse then, with the source files in place",
     2: "wrong command line, or work_dir inside the code folder; nothing was checked",
 }
@@ -132,7 +132,7 @@ CHECK_SOURCES_CODES = {
 CODES = {"check_sources": CHECK_SOURCES_CODES, "catalog": PIPELINE_CODES, "convert": PIPELINE_CODES,
          "verify_output": VERIFY_OUTPUT_CODES, "verify_series": VERIFY_SERIES_CODES, "qa": QA_CODES}
 PIPELINE_KINDS = ("catalog", "convert")
-# How the line begins with which a check of ImProc gives its result (1.3.1 to 1.4.1). Without it exit code 1 is not the code of the
+# How the line begins with which a check of ImProc gives its result (1.3.1 to 1.4.2). Without it exit code 1 is not the code of the
 # check: it is also that of Python and Java for an error, and on Windows that of a process stopped from outside
 RESULT_LINES = {"verify_output": "verify: ", "check_sources": "check_sources: ", "qa": ("qa_full_run: ", '{"scope"'),
                 "verify_series": ("VERIFIED: ", "NOT VERIFIED: ")}
@@ -187,9 +187,9 @@ WINDOWS_FAULTS = {
 # What Java says before it ends the process; on Windows that is then exit code 1, which is also ImProc's for a failed item
 JAVA_CRASHED = ("A fatal error has been detected by the Java Runtime Environment",
                 "There is insufficient memory for the Java Runtime Environment to continue")
-JPEG_XR = "jxrjava"                # the library in which Java can end for a damaged .czi file (known issue 257 of ImProc 1.4.1)
+JPEG_XR = "jxrjava"                # the library in which Java can end for a damaged .czi file (known issue 257 of ImProc 1.4.2)
 JPEG_XR_TEXT = (". The console names the library jxrjava, which reads .czi files that were stored with JPEG XR: a damaged file "
-                "of this kind can end Java. Known issue 257 of ImProc 1.4.1 says how to find the file")
+                "of this kind can end Java. Known issue 257 of ImProc 1.4.2 says how to find the file")
 JAVA_ENDED = ("CRASHED: Java ended the process, for an error in it or because the memory ran out, not ImProc (exit code 1; see "
               "console_tail)")
 NO_REASON = ("the process ended with exit code 1, and ImProc gave no reason for it: most likely it was stopped from outside, on "
@@ -254,7 +254,7 @@ CUT_MARK = " [...] "
 CUT_LINES = ("a line with [...] is shortened: names are missing in it, or a part of what it says is to be done. Read the whole "
              "line before you act on it: improc_read_records what=run_log, name=WARNING gives the whole lines")
 # render and analyse make nothing of a series without a verified OME-TIFF, and their exit code does not count it. How
-# ImProc 1.3.1 to 1.4.1 say so:
+# ImProc 1.3.1 to 1.4.2 say so:
 LEFT_OUT = ("NOT rendered because their conversion is not verified", "render: no projection for ", "render: no PNG of ",
             ": not-verified (conversion status ")
 NOTHING_MADE = (NOT_PLAIN + "{which}: there is no current PNG, figure or table of them, and the exit code does not "
@@ -262,7 +262,7 @@ NOTHING_MADE = (NOT_PLAIN + "{which}: there is no current PNG, figure or table o
 OF_ANOTHER_FILE = (". A PNG, figure or table under the name of a series with status RECORD_OF_ANOTHER_SOURCE can show "
                    "the other source file, or an earlier state of this one, and is not to be taken for this series (see "
                    "record_source in improc_read_records what=series_status)")
-# What the catalogue shows against images that are converted all the same. ImProc 1.4.1 does not say it, a later one in the step catalog only
+# What the catalogue shows against images that are converted all the same. ImProc 1.4.1 does not say it, 1.4.2 in the step catalog only
 DOUBTS = {"other_pixel_sizes": "ANOTHER PIXEL SIZE IN A COPY: for {n} series the catalogue names another source file with the same pixels and "
                                "another pixel size (see other_pixel_sizes)",
           "recordings_in_doubt": "RECORDINGS THAT CAN BE INCOMPLETE: {n} .oir files begin with the same file as another one and go on in "
@@ -355,24 +355,29 @@ RIGHT_IMAGES_SINCE = (1, 4, 1)
 FAULT_OF_EARLIER_VERSIONS = (
     "ImProc before 1.4.1 converts some images wrongly with the status ok: with a wrong pixel size and scale bar, for example "
     "PALM images in Zeiss .czi files, with wrong pixels, for example some tile scans in Leica .lif files, or with a wrong time "
-    "and sometimes a wrong date, as Zeiss .lsm images (the KNOWN_ISSUES.md of ImProc 1.4.1 names the cases). Install ImProc "
-    "1.4.1 before you convert. When an earlier version has converted images already, read docs/UPGRADING.md of ImProc 1.4.1 "
-    "first: it says what to do with them, and with Zeiss .lsm images also what to do before ImProc 1.4.1 runs")
+    "and sometimes a wrong date, as Zeiss .lsm images (the KNOWN_ISSUES.md of ImProc 1.4.2 names the cases). Install ImProc "
+    "1.4.2 before you convert. When an earlier version has converted images already, read docs/UPGRADING.md of ImProc 1.4.2 "
+    "first: it says what to do with them, and with Zeiss .lsm images also what to do before ImProc 1.4.2 runs")
+# What 1.4.1 gets wrong without saying so and 1.4.2 does not. It needs a damaged source file, so a run of 1.4.1 can be a plain success
+FAULT_OF_141 = (
+    "From undamaged files both give images with the same pixels, pixel sizes and scale bars. From a .czi or .lsm that lost some "
+    "bytes among its pixels, ImProc 1.4.1 can make an image with shifted pixels and the status ok; 1.4.2 refuses such a file and, in "
+    "its next run with the step convert, sets that image aside. Install ImProc 1.4.2 (docs/UPGRADING.md there, entries 160 to 169, 210 and 211)")
 # of series whose record says ok: a record of such a version cannot say whether its image is right
 EARLIER_RECORDS = (
     "status ok, converted by an ImProc before 1.4.1, which gives some images a wrong pixel size and scale bar, wrong pixels or "
     "a wrong time or date, without a word: these records do not say whether theirs is right (where one holds "
-    "pixel_size_compared_later, it says what ImProc 1.4.1 has found for the pixel size in X since, and nothing about the "
-    "distance between the planes or the pixels). The docs/UPGRADING.md of ImProc 1.4.1 says what to do with such images; "
+    "pixel_size_compared_later, it says what a later ImProc has found for the pixel size in X since, and nothing about the "
+    "distance between the planes or the pixels). The docs/UPGRADING.md of ImProc 1.4.2 says what to do with such images; "
     "follow it. In short: put the source files in place (without them do not run the catalogue step); with Zeiss .lsm images, "
-    "and only if ImProc 1.4.1 has not run its catalogue step here yet, run steps=catalog once more with the earlier version "
-    "(entry 100 there; never after it); run ImProc 1.4.1 with steps=convert alone, and keep the names in its warnings and in "
+    "and only if no ImProc 1.4.1 or later has run its catalogue step here yet, run steps=catalog once more with the earlier version "
+    "(entry 100 there; never after it); run ImProc 1.4.2 with steps=convert alone, and keep the names in its warnings and in "
     "the lines NOT ACCEPTED and ERROR of run.log (improc_read_records what=run_log), because after a new catalogue it no "
     "longer says of every image made from a file that it refuses that it is wrong; with Zeiss .lsm images, run steps=catalog "
     "alone next and look into sessions.csv, where a row can have lost its confirmed names; then run the steps that you use, "
     "catalog and convert among them. An image that was right keeps its record, and is counted here also after that. Only "
     "series of the present catalogue are counted: an image whose source file is gone or refused is not in a new one, although "
-    "its record can still say ok. Where the time allows it, a conversion with ImProc 1.4.1 into a new output folder leaves no "
+    "its record can still say ok. Where the time allows it, a conversion with ImProc 1.4.2 into a new output folder leaves no "
     "such doubt")
 OLD_NOT_SELECTED = (". Verified series that an ImProc before 1.4.1 converted and this run did not select: {n}. A line under "
                     "warnings can name some of them as wrong. That the others are right, this answer does not say: such a version "
@@ -380,14 +385,14 @@ OLD_NOT_SELECTED = (". Verified series that an ImProc before 1.4.1 converted and
                     "improc_read_records what=overview, converted_by_earlier_version). The step report takes every series of the "
                     "catalogue: when ImProc says 'report' in its line of exit code 1, one of them can be the reason, and "
                     "improc_read_records what=conversion_log shows it (column status, for example WRONG_PIXEL_SIZE)")
-# In a line of ImProc 1.4.1 on images that an earlier version converted. Their records say it only when a run with the step
+# In a line of ImProc 1.4.1 and later on images that an earlier version converted. Their records say it only when a run with the step
 # convert found that the source file is gone
 WRONG_SIZE_LINE = f"status {records.WRONG_PIXEL_SIZE}"
 WRONG_SIZES = (". WRONG PIXEL SIZES: ImProc names images to which an earlier version gave a wrong pixel size (status "
                f"{records.WRONG_PIXEL_SIZE}, see warnings); where X is wrong, the scale bar is, too. The record of such an image "
                "can still say ok, and it is then counted as verified under series: do not use these images, or a picture of "
                "them, until ImProc has converted them again")
-# In a line of ImProc 1.4.1 before render, analyse and report. Until the step report has run, only this line says it
+# In a line of ImProc 1.4.1 and later before render, analyse and report. Until the step report has run, only this line says it
 REPLACED_LINE = "is not the file that was converted: it was changed or replaced since"
 REPLACED_SOURCES = (". SOURCE FILES CHANGED: ImProc names images whose source file was changed or replaced after they were "
                     "converted (see warnings). It counts them as not converted and makes no picture, figure or table of them. "
@@ -434,6 +439,8 @@ def other_version(version: str) -> str:
         text += f" (it was tested with {version} too)"
     if has_the_fault(version):
         text += ". " + FAULT_OF_EARLIER_VERSIONS
+    elif version == "1.4.1":
+        text += ". " + FAULT_OF_141
     return text
 
 
@@ -825,6 +832,8 @@ class Api:
         out["improc_version"] = found[0]
         if job["kind"] == "convert" and job["state"] == FINISHED and job.get("exit_code") in (0, 1):
             out["citation"] = citation(found[0], job.get("improc_mcp_version"), KEPT_IMAGES)
+        if found[0] == "1.4.1" and job["kind"] == "convert":        # a note only: plain_success stays as it is
+            out["improc_version_note"] = f"this run was made with ImProc 1.4.1. {FAULT_OF_141}"
         if not has_the_fault(found[0]):
             return
         out["improc_version_problem"] = f"this run was made with ImProc {found[0]}. {FAULT_OF_EARLIER_VERSIONS}"

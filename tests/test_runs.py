@@ -15,9 +15,9 @@ WAIT = 50
 
 
 def test_environment(site, monkeypatch):
-    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.1")
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.2")
     env = site.api.environment()
-    assert env["ok"] and env["java_and_bioformats_present"] and env["improc_version"] == "1.4.1"
+    assert env["ok"] and env["java_and_bioformats_present"] and env["improc_version"] == "1.4.2"
     monkeypatch.setenv("FAKE_IMPROC_NO_JAVA", "1")
     env = site.api.environment()
     assert not env["ok"] and not env["java_and_bioformats_present"]

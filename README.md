@@ -6,7 +6,7 @@
 > not exist yet. Until then install 0.1.0 as [its own page](https://pypi.org/project/improc-mcp/0.1.0/) says.
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server for
-[ImProc](https://github.com/reillyperovich/ImProc) 1.4.1. It lets an MCP client catalogue microscope
+[ImProc](https://github.com/reillyperovich/ImProc) 1.4.2. It lets an MCP client catalogue microscope
 vendor files, convert them to verified OME-TIFF, check the outputs and read the records of a run.
 
 The server does not convert anything itself. It runs ImProc's documented command line in a subprocess
@@ -29,12 +29,12 @@ By [Reilly Perovich](https://orcid.org/0009-0002-2767-9060). If you use it in pu
 
 ## Install
 
-Vendor-file conversion needs Java and the Bio-Formats jar, which pip cannot install. Install ImProc 1.4.1 the
-way its own `docs/INSTALL.md` describes (a clone at the tag `v1.4.1`, its conda environment, an editable
+Vendor-file conversion needs Java and the Bio-Formats jar, which pip cannot install. Install ImProc 1.4.2 the
+way its own `docs/INSTALL.md` describes (a clone at the tag `v1.4.2`, its conda environment, an editable
 install), and put this server into the same environment:
 
 ```bat
-git clone --branch v1.4.1 --depth 1 https://github.com/reillyperovich/ImProc.git
+git clone --branch v1.4.2 --depth 1 https://github.com/reillyperovich/ImProc.git
 cd ImProc
 conda env create -f environment-lmproc.yml
 conda activate lmproc
@@ -51,7 +51,7 @@ record.
 With micromamba instead of conda, no environment needs to be activated:
 
 ```bat
-git clone --branch v1.4.1 --depth 1 https://github.com/reillyperovich/ImProc.git
+git clone --branch v1.4.2 --depth 1 https://github.com/reillyperovich/ImProc.git
 micromamba create -p <prefix> -f ImProc\environment-lmproc.yml
 micromamba run -p <prefix> python -m pip install --no-deps -e ImProc
 micromamba run -p <prefix> python -m pip install improc-mcp==0.1.1
@@ -65,32 +65,38 @@ On Linux write `ImProc/environment-lmproc.yml`, with a forward slash.
 **Earlier versions of ImProc.** Do not convert images with a version before 1.4.1: it converts some images wrongly and still gives
 them the status `ok`. They have a wrong pixel size and scale bar, for example PALM images in Zeiss `.czi` files, wrong pixels, for
 example some tile scans in Leica `.lif` files, or a wrong time and sometimes a wrong date, as Zeiss `.lsm` images (the
-`KNOWN_ISSUES.md` of ImProc 1.4.1 names the cases). The server was tested with ImProc 1.3.1 and 1.4.0 too and refuses neither, but
+`KNOWN_ISSUES.md` of ImProc 1.4.2 names the cases). The server was tested with ImProc 1.3.1 and 1.4.0 too and refuses neither, but
 it names the fault each time: `improc_environment` answers `ok: false` with the reason under `problems`, and the answer about every
 run that such a version made holds `improc_version_problem` and `plain_success: false`. The answers of the three checks
 (`improc_verify_output`, `improc_verify_series`, `improc_qa`) do not name the version, and with such a version all three can end
 with exit code 0 for such an image.
 
-To install ImProc 1.4.1 beside an earlier version that you keep, give the new clone a folder of its own and the new
+The server was also tested with ImProc 1.4.1. From undamaged files it gives images with the same pixels, pixel sizes and scale bars as
+1.4.2, and a run with it can be a plain success. It misses one kind of damage that 1.4.2 finds: from a `.czi` or `.lsm` that lost some
+bytes among its pixels it can make an image with shifted pixels and the status `ok`. `improc_environment` says so and answers
+`ok: false`, because this server is for 1.4.2, and the answer about a run with 1.4.1 holds the same as `improc_version_note`. The environment of 1.4.1 fits 1.4.2 too; what changes for outputs of 1.4.1 is in the
+entries 160 to 169, 210 and 211 of ImProc's [docs/UPGRADING.md](https://github.com/reillyperovich/ImProc/blob/v1.4.2/docs/UPGRADING.md).
+
+To install ImProc 1.4.2 beside an earlier version that you keep, give the new clone a folder of its own and the new
 environment another name:
 
 ```bat
-git clone --branch v1.4.1 --depth 1 https://github.com/reillyperovich/ImProc.git ImProc-1.4.1
-cd ImProc-1.4.1
-conda env create -n lmproc-1.4.1 -f environment-lmproc.yml
-conda activate lmproc-1.4.1
+git clone --branch v1.4.2 --depth 1 https://github.com/reillyperovich/ImProc.git ImProc-1.4.2
+cd ImProc-1.4.2
+conda env create -n lmproc-1.4.2 -f environment-lmproc.yml
+conda activate lmproc-1.4.2
 ```
 
-then the two `pip` lines as above (with micromamba: the `git clone` line of this block, another `<prefix>`, and `ImProc-1.4.1`
+then the two `pip` lines as above (with micromamba: the `git clone` line of this block, another `<prefix>`, and `ImProc-1.4.2`
 in place of `ImProc` in the two lines after it).
-The paths in the configuration of the client change with it. `improc_environment` must then say `improc_version` 1.4.1. Before
+The paths in the configuration of the client change with it. `improc_environment` must then say `improc_version` 1.4.2. Before
 you use it on outputs that an earlier version made, read [After an upgrade of ImProc](#after-an-upgrade-of-improc).
 
-The clone at the tag is the route to use for work whose records must name the code that made them. ImProc 1.4.1 is also
-on PyPI as `improc-microscopy==1.4.1`, the same code as the tag:
-`python -m pip install --no-deps improc-microscopy==1.4.1` in the environment installs it without a clone (the file
+The clone at the tag is the route to use for work whose records must name the code that made them. ImProc 1.4.2 is also
+on PyPI as `improc-microscopy==1.4.2`, the same code as the tag:
+`python -m pip install --no-deps improc-microscopy==1.4.2` in the environment installs it without a clone (the file
 `requirements-improc.txt` of this repository names the same version, for `pip install --no-deps -r`). ImProc then cannot
-tell its commit: `run.log` reads `lmproc 1.4.1 git None` and the conversion records hold no commit (the version, 1.4.1,
+tell its commit: `run.log` reads `lmproc 1.4.2 git None` and the conversion records hold no commit (the version, 1.4.2,
 is still recorded). Use this only where that is acceptable. The conda environment is needed either way, and its file
 `environment-lmproc.yml` comes from the ImProc repository at the tag.
 
@@ -339,7 +345,7 @@ The answer about a catalogue or conversion counts the series by the status of th
   stays so until a run selects the series again.
 - `RECORD_OF_ANOTHER_SOURCE` is the status this server gives when the record under the name of an output belongs to
   another source file or series: this series is not converted, although a verified OME-TIFF has its name. It is also the status
-  of a series whose source file was changed or replaced since the conversion, once the step `report` of ImProc 1.4.1 has found
+  of a series whose source file was changed or replaced since the conversion, once the step `report` of ImProc 1.4.1 or later has found
   that. Until then the record says `ok`; a run of `render`, `analyse` or `report` names such images under `warnings`, and
   the answer says `SOURCE FILES CHANGED`.
 
@@ -380,8 +386,8 @@ there, or that an analysis is of the present image. Since version 1.4.0 it looks
 OME-TIFF was cut short, that a source file was changed or that a PNG of `render` is gone or empty, and in an archive that was copied
 after the step `catalog` it checks the original. No version compares the bytes of an OME-TIFF: `improc_verify_output` does.
 
-With ImProc 1.4.1 and earlier versions, exit code 0 of `improc_qa` also does not say that every source file is still there and whole,
-or that every table is there. Tried with 1.4.1: when a source file was taken away or cut short after the run, or a table or `.json` file
+With ImProc 1.4.2 and earlier versions, exit code 0 of `improc_qa` also does not say that every source file is still there and whole,
+or that every table is there. Tried with 1.4.1, whose check is the same in 1.4.2: when a source file was taken away or cut short after the run, or a table or `.json` file
 beside a figure (such as `<base>__ch00_intensity.csv`, `__t_profile.csv` or `__spectral_windows.csv`), the `original_metadata.json` of an image or a table of
 the catalogue was deleted, the exit code stayed 0. `improc_verify_output` names a file of the output that is gone, and
 `improc_check_sources` a source file that is cut short.
@@ -417,7 +423,7 @@ that no case is read as something else:
   recording that was divided into several (`Exp.czi`, `Exp (1).czi` and so on). `source` then still names one file for the
   recording, and `source_check_note`, `warning` or `reason` the damaged one: compare all of them. What is missing can be anywhere in
   the image. An earlier version looked at one file only, so an image that it made of such a recording can be black in part although
-  its record says `complete` (`what=conversion_log` says `not checked` after a `report` of 1.4.1), and ImProc 1.4.1 can leave it in
+  its record says `complete` (`what=conversion_log` says `not checked` after a `report` of 1.4.1 or later), and these versions can leave it in
   its place: do not use it before the files are compared. After you have copied a file again, run `catalog,convert` with
   `force=true` and `match`, then the other steps: without `force` ImProc keeps the image when the new copy has the size and the time
   of the damaged one.
@@ -448,7 +454,8 @@ When `plain_success` is `false` beside exit code 0, `exit_code_meaning` gives ev
 the words `NOT A PLAIN SUCCESS` and with the key that has the details.
 
 `improc_version` in the answer is the version of ImProc that made this run, whatever is installed now. For a version before
-1.4.1, `improc_version_problem` says what that version gets wrong without a warning of its own. Both are missing when the run
+1.4.1, `improc_version_problem` says what that version gets wrong without a warning of its own, and `improc_version_note` does the same for
+1.4.1 and leaves `plain_success` as it is. They are missing when the run
 ended before ImProc wrote its first line, as with exit code 2, and when the console output cannot be read.
 
 They say nothing about images that an earlier run made: `verified_ok` counts these too, and they are no reason for `plain_success:
@@ -460,10 +467,10 @@ ImProc before 1.4.1 converted them; [After an upgrade of ImProc](#after-an-upgra
 `other_pixel_sizes` names the source files that the catalogue leaves out as copies although they state another pixel size than the file
 with the same pixels that is converted: nothing in the records tells which size is right. It is there after every run on that
 catalogue and in `what=overview`. `recordings_in_doubt` does the same for long `.oir` recordings that begin with the same file and go
-on in different ones: one of them can be incomplete, and ImProc can have converted that one. ImProc 1.4.1 says neither; the server
-finds both in the tables of its catalogue. It compares the further files of an `.oir` by their number and size only.
+on in different ones: one of them can be incomplete, and ImProc can have converted that one. ImProc 1.4.1 says neither, and the server
+finds both in the tables of its catalogue; 1.4.2 says both and converts both recordings of such a pair. It compares the further files of an `.oir` by their number and size only.
 `pixel_sizes_not_compared` names copies of the kinds with pixel files of their own (`.vsi`, `.oif`): ImProc takes them for copies because
-the pixel files are equal, and 1.4.1 does not look whether both state the same pixel size. Compare them in the software of the microscope.
+the pixel files are equal, and ImProc up to 1.4.2 does not look whether both state the same pixel size. Compare them in the software of the microscope.
 
 `pngs_without_scale_bar` names, after a run of `render`, the pictures that have no scale bar, with the reason; this is information and
 no reason for `plain_success: false`. `what=overview` also names under `ome_tiffs_not_in_the_catalogue` the images in `output_root`
@@ -509,8 +516,8 @@ These are in no count of series, so the answer of the job and `improc_read_recor
 | `series_with_too_long_paths` | Series with an output path of more than 250 characters. Since version 1.4.0 ImProc holds them back and converts the others; when that would be every series, and with ImProc 1.3.1 always, the catalogue step stops instead and nothing is converted. | 1; **0** for a run whose `match` does not select them |
 | `source_files_without_pixel_data` | The file is there and its pixel files are not, for example a `.vsi` without its folder of `.ets` files, or (since ImProc 1.4.0) an `.oif` without its folder; ImProc 1.3.1 counts such an `.oif` as unreadable. `converted_copy` names a file of the same name elsewhere in the sources that the catalogue marks for conversion: a copy, or another image with that name. | **0** |
 | `source_files_taken_for_thumbnails` | ImProc found nothing but 8-bit colour images of at most 1024 x 1024 pixels, which it takes for thumbnails: since version 1.4.1 only with a `.vsi`, and with a `.czi` that gives nothing but the photos of its slide and label; before, with every file. The image can be a real one; for a `.vsi` it can also mean that its `.ets` files hold no image that can be read, and with a version before 1.4.1 also that the `.vsi` itself was cut short. | **0** |
-| `photos_of_slides_left_out` | Photos of the slide or of its label in a `.czi` of which ImProc 1.4.1 makes no image, because Bio-Formats does not give them, or not shown to be whole. The scans of the file are not concerned. ImProc also has a `WARNING` for each such file. | **0**; 1 for a run with `convert` that selects such a photo as a series (status `REFUSED_CUT_PHOTO`) |
-| `series_left_out` | How many single series a rule leaves out, by action: `skip:thumbnail`, `skip:lasx_derived`, `skip:duplicate-series` and `skip:class-not-in-include_classes`. Version 1.4.1 converts small colour images that earlier versions left out as `skip:thumbnail`, except in a `.vsi` and the photos of the slide and label in a `.czi`. | 0 |
+| `photos_of_slides_left_out` | Photos of the slide or of its label in a `.czi` of which ImProc makes no image since version 1.4.1, because Bio-Formats does not give them, or not shown to be whole. The scans of the file are not concerned. ImProc also has a `WARNING` for each such file. | **0**; 1 for a run with `convert` that selects such a photo as a series (status `REFUSED_CUT_PHOTO`) |
+| `series_left_out` | How many single series a rule leaves out, by action: `skip:thumbnail`, `skip:lasx_derived`, `skip:duplicate-series` and `skip:class-not-in-include_classes`. Since version 1.4.1 ImProc converts small colour images that earlier versions left out as `skip:thumbnail`, except in a `.vsi` and the photos of the slide and label in a `.czi`. | 0 |
 | `files_left_out` | How many files ImProc never converts, by class and ending: `other` (it takes only `.vsi`, `.lif`, `.oif`, `.oib`, `.oir`, `.czi`, `.nd2`, `.lsm` and `.ims`, and since version 1.4.1 no `.oif` when the configuration says `olympus_oif.enabled: false`), `derived_tif` (every `.tif`, taken for an export) and `duplicate` (another file with the same images stands for this one, and can itself be held back or fail). | 0 |
 | `source_files_without_image_series` | The file holds no image, for example an empty LAS X project. | 0 |
 
@@ -560,19 +567,23 @@ is counted as a converted series. For `improc_verify_output` this means:
 
 ### After an upgrade of ImProc
 
-ImProc 1.4.1 can go on with outputs that ImProc 1.3.1 or 1.4.0 made. Some images of these versions are wrong although their record
+ImProc 1.4.2 can go on with outputs of earlier versions. Those of 1.4.1 need nothing of what follows: run `catalog,convert` and then the
+other steps, and read `warnings` and `failed_records`. An image that 1.4.1 made from a `.czi` or `.lsm` that had lost bytes among its
+pixels is then set aside, and its file named as incomplete.
+
+Some images of ImProc 1.3.1 and 1.4.0 are wrong although their record
 says `ok`. Which ones, and what to do about each kind, is in ImProc's own guide,
-[docs/UPGRADING.md](https://github.com/reillyperovich/ImProc/blob/v1.4.1/docs/UPGRADING.md): read it first. This section only says
+[docs/UPGRADING.md](https://github.com/reillyperovich/ImProc/blob/v1.4.2/docs/UPGRADING.md): read it first. This section only says
 how to follow it with this server.
 
-The surest way is a conversion of the source files with ImProc 1.4.1 into a new output folder: then no image of an earlier version
+The surest way is a conversion of the source files with ImProc 1.4.2 into a new output folder: then no image of an earlier version
 is left.
 
 To go on with the earlier output folder instead, follow the steps below. With Zeiss `.lsm` images there is one more step before
-them, as long as ImProc 1.4.1 has not run its catalogue step over this output: with all source files in place and all disks
-connected, run `steps="catalog"` once more with the earlier version. The date of these images was wrong, and ImProc 1.4.1 needs that
+them, as long as no ImProc 1.4.1 or later has run its catalogue step over this output: with all source files in place and all disks
+connected, run `steps="catalog"` once more with the earlier version. The date of these images was wrong, and ImProc 1.4.2 needs that
 catalogue to give the names that you confirmed in `sessions.csv` to the right images (entry 100 of the guide). Leave this step out
-when you do not have the source files, or when ImProc 1.4.1 has already run its catalogue step there, and do not run the earlier
+when you do not have the source files, or when ImProc 1.4.1 or 1.4.2 has already run its catalogue step there, and do not run the earlier
 version there after that.
 
 1. Put the source files where `sources` names them. Without the source file ImProc cannot compare an image or convert it again. If
@@ -580,7 +591,7 @@ version there after that.
    what works then.
 2. Run `steps="convert"` alone, before a new catalogue, and keep what it says: the lines under `warnings`, and in `run.log` the
    lines with `NOT ACCEPTED` and those with `ERROR` (`improc_read_records` with `what=run_log` and `name`). This run already
-   converts some images again. A new catalogue leaves out source files that ImProc 1.4.1 refuses, and the images that an earlier
+   converts some images again. A new catalogue leaves out source files that ImProc 1.4.2 refuses, and the images that an earlier
    version made from them are then no longer named as wrong. ImProc 1.4.0 refused some such files too: when it has made a catalogue
    over outputs of 1.3.1, entries 71 and 74 of the guide say how to find these images.
 3. With Zeiss `.lsm` images, run `steps="catalog"` alone now, and look into `sessions.csv` before you go on. Some of these images
@@ -611,7 +622,7 @@ version there after that.
 **What these steps do not show.** ImProc cannot check an image whose source file is gone or is refused, and it does not name each of
 these as wrong. Its record can still say `ok`, and after a new catalogue it is in no count. Do not use an image of an earlier
 version that is not in the new catalogue. `converted_by_earlier_version` counts the images that the earlier version made and that
-ImProc 1.4.1 has kept: a line under `warnings` can still concern them. ImProc also keeps images with some faults of an earlier
+ImProc 1.4.2 has kept: a line under `warnings` can still concern them. ImProc also keeps images with some faults of an earlier
 version, although the source file is there, until `convert` runs with `force` for them. Some it names in a `WARNING`, for example a
 wrong time between the time points in the OME-TIFF of an `.oif` or `.oib` time series, which `improc_verify_series` finds too (entry
 92 of the guide). Others it does not name, for example an `.nd2` stack whose OME-TIFF lacks the distance between the planes although
@@ -632,7 +643,7 @@ Also:
   versions refuse `convert`, `render` and `analyse` with exit code 1, and since version 1.4.1 also `report` alone. Before 1.4.1
   `report` alone is not refused: its tables then describe the images of the original or, when the archive was moved, give every
   image as not run (`NOT_RUN`).
-- A configuration written with ImProc 1.4.0 or 1.4.1 holds the setting `convert.on_suspect_source`. ImProc 1.3.1 does not know it
+- A configuration written with ImProc 1.4.0 or later holds the setting `convert.on_suspect_source`. ImProc 1.3.1 does not know it
   and refuses the configuration with exit code 2.
 
 ## Tests
@@ -659,7 +670,7 @@ pytest keeps the folders of its last three runs: each run leaves about 40 MB of 
 folder (`pytest-of-<user>`). To have them in a folder of your choice, which you can then delete, run
 `python -m pytest --basetemp=<folder>` (pytest empties that folder at the start).
 
-One more set of tests, `tests/test_real_improc.py`, runs the server against the real ImProc, 1.4.1, 1.4.0 or 1.3.1, with Java and
+One more set of tests, `tests/test_real_improc.py`, runs the server against the real ImProc, 1.4.2, 1.4.1, 1.4.0 or 1.3.1, with Java and
 Bio-Formats. It is skipped unless `IMPROC_MCP_REAL_SERVER` holds the path of the `improc-mcp` of an environment
 installed as above:
 
@@ -678,15 +689,15 @@ file with fluorescence lifetimes (36 MB, from the [test data](https://github.com
 PhasorPy project; `IMPROC_MCP_REAL_LIFETIME` names a copy) is converted, rendered and analysed, with few settings of
 the fits. On Windows the server gets a `PATH` without the OpenMP library of LLVM for them, and with another library of
 the same name. One test converts a made-up Zeiss file (`tests/made_up_czi.py`) and reads the pixel size from the
-OME-TIFF: it is right with ImProc 1.4.1, and with an earlier version the answers must say that it can be wrong. The answers rest
-on words that ImProc writes into its lines and tables; with 1.4.1, one test looks for each of them in the code of ImProc, so that a
+OME-TIFF: it is right with ImProc 1.4.1 and 1.4.2, and with an earlier version the answers must say that it can be wrong. The answers rest
+on words that ImProc writes into its lines and tables; with 1.4.1 and 1.4.2, one test looks for each of them in the code of ImProc, so that a
 change of one is found.
 
 `IMPROC_MCP_REAL_PREPARED` names a version of ImProc that is being prepared, when the environment has one: the tests then run with it,
 and `improc_environment` must still say that the server is not for it.
 
 The last test goes through [After an upgrade of ImProc](#after-an-upgrade-of-improc) with outputs of a real earlier version. It is
-skipped unless `IMPROC_MCP_REAL_EARLIER` holds a folder with that version, beside ImProc 1.4.1 in the environment:
+skipped unless `IMPROC_MCP_REAL_EARLIER` holds a folder with that version, beside ImProc 1.4.2 or 1.4.1 in the environment:
 
 ```bat
 python -m pip install --no-deps --target C:\improc-1.4.0 improc-microscopy==1.4.0
@@ -698,9 +709,9 @@ the clone, or `none` for an ImProc installed from a wheel or from PyPI, whose re
 the records may name any commit or none, and `run.log` must name the same.
 
 Continuous integration runs these tests on Linux and Windows, in an environment built with micromamba from ImProc's
-`environment-lmproc.yml`, with ImProc at each of the tags `v1.4.1`, `v1.4.0` and `v1.3.1`. Each time they run twice:
+`environment-lmproc.yml`, with ImProc at each of the tags `v1.4.2`, `v1.4.1`, `v1.4.0` and `v1.3.1`. Each time they run twice:
 first with ImProc installed from the clone, then with ImProc built from the clone as a wheel and installed in its
-place, as an install from PyPI would do it. With 1.4.1 the upgrade is from 1.4.0. These are two files of one vendor format and
+place, as an install from PyPI would do it. With 1.4.2 and 1.4.1 the upgrade is from 1.4.0. These are two files of one vendor format and
 made-up ones on a hosted runner; they do not replace a test on a workstation with real data.
 
 ### Tested and not tested
@@ -775,7 +786,7 @@ The conversion and its checks are ImProc's work. If you use this server in publi
 that you used (it is in `run.log` and in each conversion record):
 
 > Perovich, R. J. (2026). *ImProc: checked, repeatable processing of light- and electron-microscopy image data*
-> (Version 1.4.1) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24947971
+> (Version 1.4.2) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24947971
 
 This DOI covers all versions of ImProc. Please also name this server and its version as the way ImProc was run.
 `improc_environment` and the answer about a conversion that has ended hold the same reference under `citation`, with the version
@@ -796,8 +807,8 @@ ImProc and this server are by Reilly Perovich, [ORCID 0009-0002-2767-9060](https
 ## Versions
 
 A version is a tag `vX.Y.Z` with a release page and the same version on PyPI. Each one names the versions of ImProc it was
-tested with; this one is for ImProc 1.4.1 (the page of the release says what was run with it) and was also tested with 1.4.0
-and 1.3.1. While the first number is 0, a new second number can change the names or the answers of the tools; the release page
+tested with; this one is for ImProc 1.4.2 (the page of the release says what was run with it) and was also tested with 1.4.1,
+1.4.0 and 1.3.1. While the first number is 0, a new second number can change the names or the answers of the tools; the release page
 says so.
 
 ## Help and security

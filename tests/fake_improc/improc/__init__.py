@@ -3,7 +3,7 @@ and no microscopy in it. It is never installed."""
 import os
 import signal
 
-__version__ = os.environ.get("FAKE_IMPROC_VERSION", "1.4.1")
+__version__ = os.environ.get("FAKE_IMPROC_VERSION", "1.4.2")
 
 
 def end_by_a_fault():
