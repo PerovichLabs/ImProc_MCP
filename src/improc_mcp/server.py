@@ -77,8 +77,9 @@ def build(api: Api) -> MCPServer:
     @mcp.tool(**hints("Check the ImProc installation", read_only=True))
     async def improc_environment() -> dict:
         """Versions of this server and of ImProc, the root folders, whether ImProc's environment has Java and
-        Bio-Formats (looked up without starting Java), and whether its NumPy can calculate. Call this first, and
-        again after a run that crashed."""
+        Bio-Formats (looked up without starting Java), whether its NumPy can calculate, and for which file types ImProc
+        cannot confirm the pixels with a second reader here (second_readers_missing). Call this first, and again after a
+        run that crashed."""
         return await call(api.environment)
 
     @mcp.tool(**hints("Write a new run configuration", read_only=False))

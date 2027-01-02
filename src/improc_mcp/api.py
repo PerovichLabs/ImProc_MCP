@@ -135,7 +135,14 @@ PIPELINE_KINDS = ("catalog", "convert")
 # How the line begins with which a check of ImProc gives its result (1.3.1 to 1.4.2). Without it exit code 1 is not the code of the
 # check: it is also that of Python and Java for an error, and on Windows that of a process stopped from outside
 RESULT_LINES = {"verify_output": "verify: ", "check_sources": "check_sources: ", "qa": ("qa_full_run: ", '{"scope"'),
-                "verify_series": ("VERIFIED: ", "NOT VERIFIED: ")}
+                "verify_series": ("VERIFIED: ", "NOT VERIFIED: ", "VERIFIED AGAINST BIO-FORMATS ALONE: ")}
+QA_NOTES = ". ImProc notes {n} thing(s) that do not change this code, such as a source file that is not there (see console_notes)"
+ALONE = (". Verified against the reading of Bio-Formats alone: no second reader has seen the pixels of the source file (the line NOT "
+         "CONFIRMED says why)")
+# a line of improc_check_sources about a link (after ImProc 1.4.2): it counts as exit code 1 beside files that are all complete
+LINK_LINE = re.compile(r"NOT CHECKED.*: a link (to |that is not followed )")
+LINKS = (". LINKS NOT FOLLOWED: {n} link(s) lead to another folder, which this check does not follow, or to nothing (see console_notes): the "
+         "files there were not looked at. This alone gives exit code 1")
 NO_RESULT = ("the command stopped before its end, with an error of Python or Java or from outside (see console_tail): "
              "this is not a result, and nothing is known about a file that no line before names. improc_environment "
              "says which version of ImProc is installed")
@@ -148,6 +155,13 @@ SUPERSEDED_TOO = (". With include_superseded every earlier manifest is checked i
 NOT_LISTED = (". NOT CHECKED: {n} OME-TIFF(s) that no manifest in this folder lists (see ome_tiffs_not_checked), for example of a "
               "run that was stopped before it wrote its manifest, of another program, or listed in the manifest of a folder above "
               "this one. This check says nothing about them; improc_verify_series compares one of them with its source")
+# lines of `improc verify` after ImProc 1.4.2: a step of SEmProc or vEmProc that did not end well counts as exit code 1
+STEP_LINE = re.compile(r"\s*STEP +[A-Z]")
+FILES_MATCH = "the files match their manifests, but NOT EVERY STEP ENDED WELL"
+STEPS_ONLY = ("every data file listed in the manifests has the recorded SHA-256 and no listed file is missing (a line that begins with 'changed' "
+              "names a changed run record, which does not count): exit code 1 has another reason")
+STEPS = (". STEPS THAT DID NOT END WELL: {n} (see steps_not_ok): what such a step left can be missing, incomplete or of an earlier run, also "
+         "where the files match their manifest")
 LOOSE_FILES = (". NOT CHECKED: {n} file(s) of any kind that no manifest in this folder lists (see console_notes): this check says "
                "nothing about them")
 CUT_LINE = "the source file is incomplete"        # in the line of the log about such a file, refused or converted all the same
@@ -227,7 +241,7 @@ CHECK_ENDED = (". This is not a result: run the check again. Nothing is known ab
 WARNS = re.compile(r"(\[[^]]*\] )* *(improc: )?WARNING\b|.*\. WARNING: ")
 STEP_WARNS = re.compile(r"(\[[^]]*\] )* *WARNING( [a-z]+)?: ")                # of a whole step, not of one file or series
 # What a check says beside its result, whatever its exit code is (most of it since ImProc 1.4.1)
-CHECK_WARNS = re.compile(r"WARNING[ :]|qa_full_run: WARNING: |  WARNING the source: |  pixels of the source: NOT CONFIRMED|"
+CHECK_WARNS = re.compile(r"WARNING[ :]|(qa_full_run|lmproc verify): WARNING: |  WARNING the source: |  pixels of the source: NOT CONFIRMED|"
                          r"  pixel size [XYZ].*(: NOT C|; the checked file has none)|  time between time points: NOT C|"
                          r"  [^:]+: (channels .*)?not compared: ")
 CHECK_WARNED = (". {n} line(s) of ImProc limit this result (see warnings): pass them on, with what they say is to be done")
@@ -269,9 +283,15 @@ DOUBTS = {"other_pixel_sizes": "ANOTHER PIXEL SIZE IN A COPY: for {n} series the
                                  "other files (see recordings_in_doubt)"}
 DOUBTS["pixel_sizes_not_compared"] = ("PIXEL SIZE OF A COPY NOT COMPARED: ImProc left out {n} source file(s) as copies of another one and did not "
                                       "look whether they state the same pixel size (see pixel_sizes_not_compared)")
+DOUBTS["other_channels"] = ("OTHER CHANNELS IN A COPY: for {n} series the catalogue names another source file with the same pixels and other names, "
+                            "dyes or colours of the channels (see other_channels)")
 NOT_THERE_NOW = NOT_PLAIN + ("OUTPUT NOT THERE NOW: {n} series of this run have no verified OME-TIFF now (see series), although the run ended with "
                              "exit code 0. The output folder can be moved, renamed or not connected, or a run with another "
                              "configuration and the same output_root put other images in their place")
+OTHERS_TEXT = ("images of other source files with the same output name, which lay in this output_root and are in folders _superseded now. As a "
+               "rule they belong to another configuration that has the same output_root. When both are wanted, put both source folders into "
+               "the sources of one configuration, or give each configuration an output_root of its own, and convert the replaced ones again")
+OTHERS = NOT_PLAIN + "IMAGES OF OTHER SOURCE FILES REPLACED: {n} (see replaced_images_of_other_sources)"
 PICTURES_ASIDE = (". PICTURES MOVED ASIDE: pictures and tables of images that were converted again lie in _superseded now. The steps "
                   "render and analyse make new ones, and report writes the tables again")
 NO_BAR_TEXT = ("PNGs that render made without a scale bar; reason says why, for example that no pixel size is known. The exit code does not count "
@@ -326,8 +346,49 @@ for key, name in (("bioformats_jar", "find_bioformats_jar"), ("jvm", "find_jvm")
     except Exception as err:
         out[key] = None
         out[key + "_error"] = str(err) or repr(err)
+tested = getattr(sys.modules.get("lmproc.bf"), "BIOFORMATS", None)        # an ImProc after 1.4.2 names the file that it was tested with
+if out["bioformats_jar"] and tested:
+    out["bioformats_tested"] = tested["version"]
+    try:
+        out["bioformats_jar_is_the_tested_file"] = bf.jar_sha256(out["bioformats_jar"]) == tested["sha256"]
+    except Exception as err:
+        out["bioformats_jar_unread"] = str(err) or repr(err)
 print("IMPROC_MCP_PROBE " + json.dumps(out))
 """
+# Which formats ImProc cannot decode a second time in its environment, and why. In a process of its own, as CALCULATION: the packages
+# load NumPy, which can crash
+READERS = """
+import importlib, importlib.util, json
+from lmproc.verify import SECOND_DECODERS
+missing = {}
+# ImProc 1.4.1 and 1.4.2 name hdf5plugin as optional: its Bio-Formats does not open the files (LZ4) that need it
+plugin = ("hdf5plugin",) if importlib.util.find_spec("lmproc.second_decode") else ()
+for ext, name in SECOND_DECODERS.items():
+    for package in (name, *plugin) if ext == ".ims" else (name,):
+        why = ""
+        try:
+            importlib.import_module(package)
+            if ext == ".czi":                      # too old a czifile can be imported
+                from lmproc.second_decode import how_to_install
+                why = how_to_install(package)
+        except Exception as err:
+            why = str(err) or repr(err)
+        if why:
+            missing.setdefault(ext, []).append(package + ": " + why[:300])
+print("IMPROC_MCP_READERS " + json.dumps(missing))
+"""
+NOT_THE_TESTED_JAR = (
+    "the Bio-Formats file that ImProc uses ({jar}) is not the one that this version of ImProc was tested with (Bio-Formats "
+    "{tested}): another release can decode a file, or give its pixel size, differently, and some give zeros for a part of an .ims. "
+    "ImProc converts with it all the same and says so in a WARNING of every run. `python -m lmproc.tools.get_bioformats`, run "
+    "with improc_python, fetches the tested file; when the variable LMPROC_BF_JAR names another one, that one is used until the "
+    "variable is removed from the configuration of the client or of the system")
+JAR_UNREAD = "whether Bio-Formats is the file that ImProc was tested with is not known: {jar} could not be read ({err})"
+NO_SECOND_READER = (
+    "ImProc decodes files of these types with Bio-Formats alone here, or not all of them a second time, because a package is missing, "
+    "too old or damaged in its environment (ims: hdf5plugin, where it is named, is needed for LZ4 only). An image can then be converted with status ok "
+    "although no second reader confirmed its pixels, and a fault of Bio-Formats is not found (second_decode in improc_read_records "
+    "what=series_status says it of each image). The packages belong to ImProc's own instructions for its installation")
 
 # a solution of equations and a product of matrices: what the fits of ImProc and every figure of matplotlib need. Ends with 97
 # for a wrong result (OpenMP ends a process with 3); the process crashes when NumPy does not find the libraries that it
@@ -428,6 +489,7 @@ def has_the_fault(version: str) -> bool:
 def doubts_of_the_catalogue(work: str) -> dict:
     """What the present catalogue says against images that are converted all the same: the keys of DOUBTS that there are."""
     found = {"other_pixel_sizes": records.other_pixel_sizes(work), "pixel_sizes_not_compared": records.sizes_not_compared(work),
+             "other_channels": records.other_channels(work),
              "recordings_in_doubt": records.recordings_in_doubt(work)}
     return {key: part for key, part in found.items() if part}
 
@@ -720,7 +782,25 @@ class Api:
             if said:
                 out["warnings"] = {"lines_total": len(said), "lines": said[:20]}
                 out["exit_code_meaning"] += CHECK_WARNED.format(n=len(said))
+            if code == 0 and any(line.startswith("VERIFIED AGAINST BIO-FORMATS ALONE: ") for line in console or ()):
+                out["exit_code_meaning"] += ALONE
+        if kind == "check_sources" and state == FINISHED and code == 1:
+            links = [middle_out(line.strip()) for line in self._said(job, "NOT CHECKED") or () if LINK_LINE.match(line)]
+            if links:
+                out["console_notes"] = links[:20]
+                out["exit_code_meaning"] += LINKS.format(n=len(links))
+        if kind == "qa" and state == FINISHED:             # after ImProc 1.4.2: what is not there and does not change the exit code
+            notes = [middle_out(line) for line in console or () if line.startswith("qa_full_run: note: ")]
+            if notes:
+                out["console_notes"] = notes[:20]
+                out["exit_code_meaning"] += QA_NOTES.format(n=len(notes))
         if kind == "verify_output" and state == FINISHED:
+            steps = [middle_out(line.strip()) for line in self._said(job, "STEP ") or () if STEP_LINE.match(line)]
+            if steps and code == 1:
+                if any(line.startswith("verify: ") and line.rstrip().endswith(FILES_MATCH) for line in console or ()):
+                    out["exit_code_meaning"] = STEPS_ONLY
+                out["steps_not_ok"] = {"steps_total": len(steps), "steps": steps[:20]}
+                out["exit_code_meaning"] += STEPS.format(n=len(steps))
             if code == 1 and "--include-superseded" in (job.get("command") or []):
                 out["exit_code_meaning"] += SUPERSEDED_TOO
             busy = code in (0, 1) and self._what_was_not_checked(job, out)
@@ -758,6 +838,10 @@ class Api:
                 out["exit_code_meaning"] += ". ImProc says: " + "; ".join(middle_out(s) for s in inside[:3] + stop[-1:] + why[-2:])
             elif self._no_reason(job):
                 out["exit_code_meaning"] = self._no_reason(job) + self._after_a_crash(job, forced)
+        if kind in PIPELINE_KINDS and state == FINISHED and code == 2:         # why, for example that another run uses the work_dir
+            why = [line for line in console or () if line.startswith("lmproc: ")]
+            if why:
+                out["exit_code_meaning"] += ". ImProc says: " + middle_out(why[-1])
         if kind in PIPELINE_KINDS and job.get("work_dir"):
             # a later run can start, or write its tables, while the records and tables are read: once more then, which finds
             # that run. None writes them so often that five times are not enough
@@ -1167,7 +1251,13 @@ class Api:
                     pass
                 if gone:
                     out["exit_code_meaning"] += NOT_THERE_NOW.format(n=gone)
-            wrong = bool(check or faults or left or replaced or gone)
+            others = []
+            if converts and state == FINISHED and out["ok"] and not stale and ended:
+                others = records.replaced_other_sources(mine, since[0], ended, self.roots)
+                if others:
+                    out["replaced_images_of_other_sources"] = {"meaning": OTHERS_TEXT, "series_total": len(others), "series": others[:20]}
+                    out["exit_code_meaning"] += OTHERS.format(n=len(others))
+            wrong = bool(check or faults or left or replaced or gone or others)
             if converts and state == FINISHED and self._said(job, "of the earlier conversion of "):
                 out["exit_code_meaning"] += PICTURES_ASIDE
             if "render" in steps and state == FINISHED and code in (0, 1) and not stale:
@@ -1277,6 +1367,10 @@ class Api:
             problems.append(other_version(probe["improc_version"]))
         if not probe.get("bioformats_jar"):
             problems.append(f"Bio-Formats not found: {probe.get('bioformats_jar_error')}")
+        elif probe.get("bioformats_jar_is_the_tested_file") is False:
+            problems.append(NOT_THE_TESTED_JAR.format(jar=probe["bioformats_jar"], tested=probe["bioformats_tested"]))
+        elif probe.get("bioformats_jar_unread"):
+            problems.append(JAR_UNREAD.format(jar=probe["bioformats_jar"], err=probe["bioformats_jar_unread"]))
         if not probe.get("jvm"):
             problems.append(f"Java not found: {probe.get('jvm_error')}")
         out["java_and_bioformats_present"] = bool(probe.get("bioformats_jar") and probe.get("jvm"))
@@ -1285,6 +1379,10 @@ class Api:
             out["matrix_calculation_works"] = not wrong
             if wrong:
                 problems.append(wrong)
+            else:
+                missing = self._second_readers_missing()
+                if missing:
+                    out["second_readers_missing"] = {"meaning": NO_SECOND_READER, **missing}
         out["ok"] = not problems
         out["problems"] = problems
         if probe.get("improc_version"):
@@ -1297,6 +1395,16 @@ class Api:
             out["consequence"] = ("nothing can be catalogued, converted or checked without ImProc; only existing "
                                   "records can be read. Set IMPROC_MCP_PYTHON to the Python of ImProc's environment")
         return out
+
+    def _second_readers_missing(self) -> dict:
+        """{file type: [package: why]} of the formats that ImProc cannot decode a second time here. {} also when that cannot be found
+        out: the runs then say it."""
+        try:
+            said = self._ask_python("-c", READERS, timeout=120).stdout.splitlines()
+        except (OSError, subprocess.TimeoutExpired):
+            return {}
+        line = next((ln for ln in said if ln.startswith("IMPROC_MCP_READERS ")), None)
+        return json.loads(line[len("IMPROC_MCP_READERS "):]) if line else {}
 
     def _cannot_calculate(self) -> str | None:
         """What is wrong when a small calculation with matrices does not work. In a process of its own, started as a job is:

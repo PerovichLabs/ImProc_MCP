@@ -45,6 +45,8 @@ IMPROC_COMMIT = os.environ.get("IMPROC_MCP_REAL_COMMIT", "")
 # A folder with an earlier ImProc, whose outputs the installed one goes on with:
 # python -m pip install --no-deps --target <folder> improc-microscopy==1.4.0
 EARLIER = os.environ.get("IMPROC_MCP_REAL_EARLIER")
+# The Bio-Formats file of that version, when the environment holds another release (ImProc 1.5 brings its own); None: that of the environment
+EARLIER_JAR = os.environ.get("IMPROC_MCP_REAL_EARLIER_JAR")
 
 JOB_LIMIT_S = 900            # the longest one command of ImProc may take here
 
@@ -191,7 +193,11 @@ def test_the_words_that_the_server_looks_for(real):
              "output_bytes", "pixel_size_compared_later", records.SOURCE_REFUSED, records.SUSPECT_REFUSED, records.NOT_CONVERTED, records.WRONG_PIXEL_SIZE, records.CUT_PHOTO,
              *records.LOOK_AT, records.NO_DATE, records.TOO_LONG, records.OTHER_PART]
     if env["improc_version"] == PREPARED:              # words that no released version has yet
-        words += [api.TABLE_NOT_USED[1], records.OTHER_SIZE, "duplicate_check", records.OTHER_FILES]
+        words += [api.TABLE_NOT_USED[1], records.OTHER_SIZE, records.OTHER_SIZE_FILE, "duplicate_check", records.OTHER_FILES]
+    words += ["second_decoder", "identical", "not compared"]
+    if "bioformats_tested" in env:                     # an ImProc after 1.4.1, which brings its own Bio-Formats
+        words += ["lmproc verify: WARNING: ", "reads the files with Bio-Formats "]
+        assert env["bioformats_jar_is_the_tested_file"] is True
     assert [w for w in words if not any(w in text for text in texts)] == []
     for pattern in (api.UNDATED, api.STOP_LINE):
         assert any(pattern.match(text.replace("{}", "3")) for text in texts), pattern.pattern
@@ -592,7 +598,7 @@ def test_a_file_that_lost_bytes_among_its_pixels(tmp_path):
         return await ended(call, await call("improc_convert", config_file=palm.config, wait_seconds=50))
 
     job = palm.talk(work)
-    before = tuple(map(int, job["improc_version"].split(".")[:3])) < (1, 4, 2)
+    before = tuple(map(int, re.findall(r"\d+", job["improc_version"])[:3])) < (1, 4, 2)
     assert job["exit_code"] == int(not before), job["exit_code_meaning"]
     assert ("SOURCE INCOMPLETE" in job["exit_code_meaning"]) is not before
     assert job["series"]["verified_ok"] == int(before)
@@ -600,7 +606,7 @@ def test_a_file_that_lost_bytes_among_its_pixels(tmp_path):
 
 
 def test_a_copy_that_states_another_pixel_size(tmp_path):
-    """ImProc converts one of two files with the same pixels; 1.4.1 says nothing of the other size."""
+    """ImProc up to 1.4.2 converts one of two files with the same pixels, 1.5 both; 1.4.1 says nothing of the other size."""
     archive = Real(tmp_path, "made_up_palm.czi")
     made_up_czi.write(os.path.join(archive.data, "other_size.czi"), camera_pixel_um=0.2)
 
@@ -615,7 +621,9 @@ def test_a_copy_that_states_another_pixel_size(tmp_path):
     for job in jobs:
         assert job["exit_code"] == 0 and job["ok"] is True and job["plain_success"] is False
         assert job["other_pixel_sizes"]["series_total"] == 1 and "ANOTHER PIXEL SIZE IN A COPY" in job["exit_code_meaning"]
-        assert "0.02 um" in job["other_pixel_sizes"]["series"][0]["duplicate_check"]
+        said = job["other_pixel_sizes"]["series"][0]
+        assert "0.02 um" in said["duplicate_check"] and said["both_converted"] is (job["improc_version"] == PREPARED)
+        assert job["series"]["verified_ok"] == (2 if said["both_converted"] else 1)
 
 
 def test_an_image_that_is_converted_again_after_the_report(tmp_path):
@@ -674,8 +682,9 @@ def test_two_configurations_with_one_output_root(tmp_path):
     if first["improc_version"] not in RIGHT:
         pytest.skip("a run of an earlier version on such an image is no plain success anyway")
     assert plain(first), first["exit_code_meaning"]
-    # an ImProc after 1.4.2 says itself that the second run puts its image in the place of the first
-    assert plain(second) or "two source files have this output name" in second["warnings"]["lines"][0], second["exit_code_meaning"]
+    # an ImProc after 1.4.2 has a warning of its own for it as well
+    assert second["ok"] is True and second["plain_success"] is False and "SOURCE FILES REPLACED: 1 " in second["exit_code_meaning"]
+    assert second["replaced_images_of_other_sources"]["series"][0]["replaced_image_of"] == os.path.join(archive.data, "one.czi")
     assert now["plain_success"] is False and "OUTPUT NOT THERE NOW: 1 series" in now["exit_code_meaning"]
     assert [e["status"] for e in status["series"]] == ["RECORD_OF_ANOTHER_SOURCE"]
 
@@ -772,9 +781,10 @@ def test_an_upgrade_from_an_earlier_version(tmp_path):
         await call("improc_new_config", config_file=archive.config, sources=[archive.data], output_root=archive.out, timezone="Etc/UTC")
         return await call("improc_environment")
 
-    earlier = archive.talk(begin, {"PYTHONPATH": EARLIER})["improc_version"]
+    old = {"PYTHONPATH": EARLIER, **({"LMPROC_BF_JAR": EARLIER_JAR} if EARLIER_JAR else {})}
+    earlier = archive.talk(begin, old)["improc_version"]
     assert earlier in IMPROC_VERSIONS[1:]
-    job, status, czi = run("catalog,convert,render", {"PYTHONPATH": EARLIER})
+    job, status, czi = run("catalog,convert,render", old)
     n = status["verified_ok"]
     assert job["exit_code"] == 0 and job["improc_version"] == earlier and n == status["to_convert"] > 2
     assert [pixel_size(e) for e in czi.values()] == [pytest.approx(wrong)] * 2

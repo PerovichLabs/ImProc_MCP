@@ -262,7 +262,7 @@ from the client: it reports what the server finds when started that way.
 
 | Tool | What it does | ImProc command |
 |---|---|---|
-| `improc_environment` | Versions, roots, whether Java and Bio-Formats are found, and whether NumPy can calculate | (lookup and one small calculation, Java is not started) |
+| `improc_environment` | Versions, roots, whether Java and Bio-Formats are found, whether NumPy can calculate, and which formats ImProc cannot decode a second time | (lookup and one small calculation, Java is not started) |
 | `improc_new_config` | Writes a run configuration from ImProc's template; never overwrites | `python -m improc templates lmproc` |
 | `improc_catalog` | Lists files and series and what a conversion would do; converts nothing | `python -m lmproc --config ... --steps catalog` |
 | `improc_convert` | Starts a run of the given steps in the background, by default `catalog,convert` (`steps`, `jobs`, `match`, `match_base`, `limit`, `force`) | `python -m lmproc --config ... --steps ... [--jobs N]` |
@@ -334,6 +334,15 @@ The answer about a catalogue or conversion counts the series by the status of th
   `tif/` and `meta/`) was moved or deleted since or is on a drive that is not connected, or whose conversion ended with an error for
   which ImProc writes no record (1.3.1, for example a full disk; since 1.4.0 it writes `FAILED_NOT_CONVERTED` with the error). The
   error is in `run.log`: `what=run_log` with `name=ERROR`.
+- `second_decode_of_verified_ok` counts the verified images by what ImProc recorded about a second reader: `identical` = a reader
+  other than Bio-Formats gave the same pixels, `not compared` = only Bio-Formats read them, `not recorded` = the record does not say
+  it. `series_status` gives it for each image as `second_decode`, with the reason of ImProc in `second_decode_reason`. ImProc has a
+  second reader for some formats only, so `not compared` alone is no reason for `plain_success: false`; a fault of Bio-Formats in
+  such an image is not found by this comparison.
+- Planes whose data are damaged in the source file, as the second reader finds them, make an image fail with ImProc 1.5: status
+  `FAILED_VERIFICATION`, exit code 1, and a `reason` that names the planes and says what to do. ImProc 1.4.2, and 1.5 with
+  `convert.on_incomplete_source: convert`, converts it with a warning (`converted_with_a_warning`), and `plain_success` is false. A damaged
+  plane that both readers decode without an error is not found.
 - `OUTPUT_MISSING` is the status of a series whose record says `ok` and whose OME-TIFF is not there: it was moved, renamed or
   deleted since. `OUTPUT_CHANGED` is that of a series whose OME-TIFF has another number of bytes than its record says, for example
   because a copy of it was stopped. Neither is counted as verified, whatever the exit code of the run says: which steps of ImProc
@@ -391,6 +400,8 @@ or that every table is there. Tried with 1.4.1, whose check is the same in 1.4.2
 beside a figure (such as `<base>__ch00_intensity.csv`, `__t_profile.csv` or `__spectral_windows.csv`), the `original_metadata.json` of an image or a table of
 the catalogue was deleted, the exit code stayed 0. `improc_verify_output` names a file of the output that is gone, and
 `improc_check_sources` a source file that is cut short.
+An ImProc that notes such things itself has lines `qa_full_run: note:`; the answer holds them under `console_notes`, and they do not
+change the exit code.
 
 With exit code 1 ImProc says in its last line which steps failed. `exit_code_meaning` repeats that line behind `ImProc says:`, and
 before it the line `STOPPED:` when ImProc refused the run or a step of it. That line says why, and what to do. Examples:
@@ -400,6 +411,16 @@ before it the line `STOPPED:` when ImProc refused the run or a step of it. That 
 - `sessions.csv` cannot be used, for example because a date can be two days (since 1.4.1);
 - the table `earlier_images.csv` is open in a spreadsheet program on Windows, and the run has the step `convert` (since 1.4.1).
   Without `convert`, the steps are done, and a line `ERROR` says instead that this table is out of date and must not be used.
+
+### Bio-Formats and the second readers
+
+`improc_environment` says two more things about ImProc's environment.
+
+- `second_readers_missing` is there when a package with which ImProc decodes a format a second time is missing, too old or damaged:
+  it names the file types, the packages and why. ImProc converts such files all the same, so `ok` can be `true` beside it.
+- An ImProc that names the Bio-Formats file it was tested with gets `bioformats_tested` (the release) and
+  `bioformats_jar_is_the_tested_file`. When it is `false`, `ok` is `false`, and `problems` says how to get the tested file: ImProc
+  converts with another one too, with a warning in every run. ImProc 1.4.2 and earlier versions name no file, and nothing is said then.
 
 ### Incomplete and marked source files
 
@@ -464,20 +485,24 @@ others an ImProc before 1.4.1 converted. In the answers of `improc_read_records`
 record, and `converted_by_earlier_version` counts the images of the present catalogue with status `ok` that can be wrong because an
 ImProc before 1.4.1 converted them; [After an upgrade of ImProc](#after-an-upgrade-of-improc) says what to do.
 
-`other_pixel_sizes` names the source files that the catalogue leaves out as copies although they state another pixel size than the file
-with the same pixels that is converted: nothing in the records tells which size is right. It is there after every run on that
+`other_pixel_sizes` names the source files that hold the same pixels as another file and state another pixel size: nothing in the records
+tells which size is right. ImProc up to 1.4.2 converts one of the two and leaves the other one out as a copy; ImProc 1.5 converts both, each
+with its own size (`both_converted` is then true), and the recording is counted twice until one file is named in `exclude_files`. It is there after every run on that
 catalogue and in `what=overview`. `recordings_in_doubt` does the same for long `.oir` recordings that begin with the same file and go
 on in different ones: one of them can be incomplete, and ImProc can have converted that one. ImProc 1.4.1 says neither, and the server
 finds both in the tables of its catalogue; 1.4.2 says both and converts both recordings of such a pair. It compares the further files of an `.oir` by their number and size only.
 `pixel_sizes_not_compared` names copies of the kinds with pixel files of their own (`.vsi`, `.oif`): ImProc takes them for copies because
 the pixel files are equal, and ImProc up to 1.4.2 does not look whether both state the same pixel size. Compare them in the software of the microscope.
 
+`other_channels` names copies whose channels have other names, dyes or colours than those of the converted file; ImProc 1.4.2 and earlier versions do not say it.
+
 `pngs_without_scale_bar` names, after a run of `render`, the pictures that have no scale bar, with the reason; this is information and
 no reason for `plain_success: false`. `what=overview` also names under `ome_tiffs_not_in_the_catalogue` the images in `output_root`
 that the present catalogue does not list, for example of a source file that was moved away.
 
 Give each configuration an `output_root` of its own. Two that share one can give their images the same name, and the later run then puts
-its image in the place of the earlier one. The series of the first configuration then has the status `RECORD_OF_ANOTHER_SOURCE`.
+its image in the place of the earlier one. The series of the first configuration then has the status `RECORD_OF_ANOTHER_SOURCE`,
+and the answer about the later run names the images that it replaced under `replaced_images_of_other_sources`, with `plain_success: false`.
 
 `plain_success` is true only for exit code 0 without all of the following: a copy that states another pixel size, or of which the pixel
 size was not compared, or a recording in
@@ -497,6 +522,13 @@ since ImProc 1.4.1, the number of series without a date (then `plain_success` is
 or folders that could not be opened or searched, `exit_code_meaning` of a run without the step `catalog` says how many, and `plain_success` is
 `false`; `improc_read_records` (`what=overview`) names all of it.
 
+An ImProc whose check of an output folder also reads how the steps of SEmProc and vEmProc ended gives exit code 1 for a step that did
+not end well, also when every file matches. The answer of `improc_verify_output` then says which of the two it is, and names the steps
+under `steps_not_ok`.
+
+An ImProc that ends `improc_check_sources` with exit code 1 for a link that it does not follow says so in a line `NOT CHECKED`: the
+answer names these links under `console_notes`. With exit code 2 of a run, `exit_code_meaning` ends with ImProc's own reason.
+
 `improc_check_sources` knows the structure of some formats only. In `.oib` files it looks only for zeros at the end; without them it
 counts these files as `not checked`, which says nothing about them. Before version 1.4.1 it does the same with `.oir` and `.oif`
 files, and ImProc 1.3.1 also with `.ims` files. A `.vsi` without `.ets` files is `incomplete` since version 1.4.1 when it names
@@ -512,7 +544,7 @@ These are in no count of series, so the answer of the job and `improc_read_recor
 |---|---|---|
 | `unreadable_source_files` | ImProc could not open the file, or refuses to. The `reason` of each file comes first: since version 1.4.0 it says what to do, for example about the names or the tiles of `.czi` files, or that the file is incomplete. When it holds only an error of Bio-Formats, a file that is cut short can be the cause, for example an `.oib`, or with version 1.3.1 a `.vsi` whose `.ets` file is incomplete: run `improc_check_sources` on it. These files do not get the status `REFUSED_INCOMPLETE_SOURCE`. | 1 |
 | `folders_not_read` | A source folder is not there or cannot be read, for example on a drive that is not connected; or a link in a source folder leads to another folder, which ImProc does not follow, or to nothing (both here since version 1.4.1); or a source folder lies inside `output_root`: ImProc leaves out the subfolders of such a source folder. `error` says which. | 1 (inside `output_root` before 1.4.1: **0**) |
-| `series_without_a_date` | Images for which ImProc read no acquisition date from the file, for example Nikon `.nd2` files (also when the file holds one) and some `.ims` files. ImProc holds them back (action `hold:NODATE`) unless the configuration says `undated.action: convert`. | **0** |
+| `series_without_a_date` | Images for which ImProc read no acquisition date from the file, for example, before ImProc 1.5, Nikon `.nd2` files (also when the file holds one) and some `.ims` files. ImProc holds them back (action `hold:NODATE`) unless the configuration says `undated.action: convert`. | **0** |
 | `series_with_too_long_paths` | Series with an output path of more than 250 characters. Since version 1.4.0 ImProc holds them back and converts the others; when that would be every series, and with ImProc 1.3.1 always, the catalogue step stops instead and nothing is converted. | 1; **0** for a run whose `match` does not select them |
 | `source_files_without_pixel_data` | The file is there and its pixel files are not, for example a `.vsi` without its folder of `.ets` files, or (since ImProc 1.4.0) an `.oif` without its folder; ImProc 1.3.1 counts such an `.oif` as unreadable. `converted_copy` names a file of the same name elsewhere in the sources that the catalogue marks for conversion: a copy, or another image with that name. | **0** |
 | `source_files_taken_for_thumbnails` | ImProc found nothing but 8-bit colour images of at most 1024 x 1024 pixels, which it takes for thumbnails: since version 1.4.1 only with a `.vsi`, and with a `.czi` that gives nothing but the photos of its slide and label; before, with every file. The image can be a real one; for a `.vsi` it can also mean that its `.ets` files hold no image that can be read, and with a version before 1.4.1 also that the `.vsi` itself was cut short. | **0** |
@@ -703,6 +735,9 @@ skipped unless `IMPROC_MCP_REAL_EARLIER` holds a folder with that version, besid
 python -m pip install --no-deps --target C:\improc-1.4.0 improc-microscopy==1.4.0
 set IMPROC_MCP_REAL_EARLIER=C:\improc-1.4.0
 ```
+
+When the environment holds another Bio-Formats than that version needs, `IMPROC_MCP_REAL_EARLIER_JAR` names its
+`bioformats_package.jar`.
 
 The records must name the ImProc that was tested. `IMPROC_MCP_REAL_COMMIT` says which commit that is: the full commit of
 the clone, or `none` for an ImProc installed from a wheel or from PyPI, whose records name no commit. When it is not set,

@@ -40,6 +40,11 @@ is not named here.
   files under `other_pixel_sizes` and `recordings_in_doubt`, found in the tables
   of the catalogue, and `plain_success` is false after every run on it. ImProc 1.4.2
   names both itself, in the run that makes the catalogue.
+- `series_status` gives for each image what ImProc recorded of its second reader
+  (`second_decode`, `second_decode_reason`), the counts have
+  `second_decode_of_verified_ok`, and `improc_environment` names the packages that
+  ImProc lacks for it (`second_readers_missing`).
+- With exit code 2 of a run `exit_code_meaning` ends with ImProc's own reason.
 - The answers also name copies of which ImProc did not compare the pixel size
   (`pixel_sizes_not_compared`, two `.oif` or `.vsi` files with equal pixel files),
   and `plain_success` is false.
@@ -48,7 +53,8 @@ is not named here.
   output folder was moved. Before, only a missing file beside its record counted.
 - Two configurations with one `output_root` can replace each other's images. A
   record of another source file of the same name no longer counts as the image of
-  the series.
+  the series, and the run that replaced it says so
+  (`replaced_images_of_other_sources`).
 - `what=conversion_log` and `what=report_table` say when that table was written and
   how many conversion records are newer. The pixel sizes in it can be out of date.
 - After `render` the answer names the pictures without a scale bar

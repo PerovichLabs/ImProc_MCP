@@ -399,6 +399,10 @@ def test_what_a_check_says_beside_its_result(site, monkeypatch):
     qa = site.api.qa(site.config, wait_seconds=WAIT)
     assert qa["exit_code"] == 0 and qa["warnings"]["lines"] == ["WARNING: source_hashes.csv cannot be read (PermissionError: x)"]
     assert "improc_verify_output names such a file of the output" in qa["exit_code_meaning"]          # what exit code 0 does not say
+    # an ImProc after 1.4.1 notes what is not there and is no fault of the outputs
+    monkeypatch.setenv("FAKE_IMPROC_QA_LINE", "qa_full_run: note: 1 source file(s) are not where they were converted from: x.fake")
+    qa = site.api.qa(site.config, wait_seconds=WAIT)
+    assert qa["exit_code"] == 0 and "warnings" not in qa and len(qa["console_notes"]) == 1 and "see console_notes" in qa["exit_code_meaning"]
 
 
 def test_a_photo_of_a_slide_that_is_not_whole(site):
