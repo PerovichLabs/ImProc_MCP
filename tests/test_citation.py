@@ -18,8 +18,8 @@ def text_of(name):
 
 def test_the_reference_is_the_same_in_every_place():
     who, doi = api.CITATION.split(" (Version {version})")[0], re.search(r"10\.5281/zenodo\.\d+", api.CITATION)[0]
-    assert api.CITATION.format(version="1.4.1") in text_of("NOTICE")
-    assert api.CITATION.format(version="1.4.1") in text_of("README.md")
+    assert api.CITATION.format(version="1.4.2") in text_of("NOTICE")
+    assert api.CITATION.format(version="1.4.2") in text_of("README.md")
     description = json.loads(text_of("mcpb/manifest.json"))["long_description"]
     assert who in description and doi in description
     assert f"doi: {doi}" in text_of("CITATION.cff") and who.split("(2026). ")[1] in text_of("CITATION.cff")
@@ -33,7 +33,7 @@ def test_the_version_of_the_server_is_the_same_in_every_place():
         assert command == __version__
 
 
-@pytest.mark.parametrize("version", ["1.4.1", "1.4.0"])
+@pytest.mark.parametrize("version", ["1.4.2", "1.4.1", "1.4.0"])
 def test_the_answers_name_the_version_that_ran(site, monkeypatch, version):
     monkeypatch.setenv("FAKE_IMPROC_VERSION", version)
     site.source("a", ["s1"])

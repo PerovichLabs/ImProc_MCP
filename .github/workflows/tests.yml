@@ -50,7 +50,7 @@ jobs:
           retention-days: 5
 
   # The server against the real ImProc with Java and Bio-Formats, installed as the README says, on two public
-  # Leica files (tests/test_real_improc.py): once with 1.4.1, the version that the server is for, and with the two before it.
+  # Leica files (tests/test_real_improc.py): once with 1.4.2, the version that the server is for, and with the three before it.
   improc:
     name: improc ${{ matrix.improc.version }} (${{ matrix.os }})
     needs: public-files
@@ -66,6 +66,8 @@ jobs:
             ref: v1.4.0
           - version: "1.4.1"
             ref: v1.4.1
+          - version: "1.4.2"
+            ref: v1.4.2
     env:
       PYTHONUTF8: "1"
       IMPROC_REF: ${{ matrix.improc.ref }}
@@ -114,7 +116,7 @@ jobs:
           "$LMPROC_PYTHON" -c "import improc; v = improc.__version__; print('ImProc', v); assert v == '${{ matrix.improc.version }}'"
       # Its outputs are what the test of an upgrade begins with
       - name: An earlier ImProc in a folder of its own
-        if: matrix.improc.version == '1.4.1'
+        if: matrix.improc.version == '1.4.1' || matrix.improc.version == '1.4.2'
         shell: bash
         run: |
           "$LMPROC_PYTHON" -m pip install --no-deps --target ../improc_earlier improc-microscopy==1.4.0

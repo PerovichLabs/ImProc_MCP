@@ -28,7 +28,7 @@ def record_file(site, name, series="s1"):
 
 
 # ---------------------------------------------------------------- versions
-@pytest.mark.parametrize("version, tested, older", [("1.4.1", True, False), ("1.4.0", True, True), ("1.3.1", True, True),
+@pytest.mark.parametrize("version, tested, older", [("1.4.2", True, False), ("1.4.1", True, False), ("1.4.0", True, True), ("1.3.1", True, True),
                                                     ("1.3.0", False, True), ("1.4", False, True), ("1.4.1rc1", False, False),
                                                     ("1.5.0", False, False), ("1.10.0", False, False), ("2.0", False, False),
                                                     ("unknown", False, False)])
@@ -36,14 +36,16 @@ def test_the_version_this_server_is_for(site, monkeypatch, version, tested, olde
     """Any other version is a problem that is named and refuses nothing; of an earlier one the answer says what it gets wrong."""
     monkeypatch.setenv("FAKE_IMPROC_VERSION", version)
     env = site.api.environment()
-    assert env["improc_version"] == version and env["improc_versions_expected"] == list(IMPROC_VERSIONS) == ["1.4.1"]
+    assert env["improc_version"] == version and env["improc_versions_expected"] == list(IMPROC_VERSIONS) == ["1.4.2"]
     if version in IMPROC_VERSIONS:
         assert env["ok"] is True and env["problems"] == []
     else:
         assert env["ok"] is False and len(env["problems"]) == 1
-        assert env["problems"][0].startswith(f"ImProc {version} is installed; this server is for ImProc 1.4.1")
+        assert env["problems"][0].startswith(f"ImProc {version} is installed; this server is for ImProc 1.4.2")
         assert (f"(it was tested with {version} too)" in env["problems"][0]) is tested
         assert ("converts some images wrongly with the status ok" in env["problems"][0]) is older
+        # 1.4.1 has a smaller fault, which needs a damaged source file: it is named, and a run of 1.4.1 can be a plain success
+        assert ("lost some bytes among its pixels" in env["problems"][0]) is (version == "1.4.1")
     assert tested is (version in IMPROC_VERSIONS + EARLIER_VERSIONS)
     assert all(known in INSTRUCTIONS for known in IMPROC_VERSIONS)
     site.source("a", ["s1"])
@@ -51,6 +53,7 @@ def test_the_version_this_server_is_for(site, monkeypatch, version, tested, olde
     run = site.api.convert(site.config, wait_seconds=WAIT)
     assert run["ok"] is True and run.get("improc_version") == (None if version == "unknown" else version)
     assert run["plain_success"] is (not older) and ("improc_version_problem" in run) is older
+    assert ("improc_version_note" in run) is (version == "1.4.1")
 
 
 @pytest.mark.parametrize("line, version", [
@@ -72,7 +75,7 @@ def test_an_answer_about_a_run_says_what_an_earlier_improc_gets_wrong(site, monk
         assert run["exit_code"] == 0 and run["ok"] is True and run["plain_success"] is False and run["improc_version"] == "1.4.0"
         assert "ImProc 1.4.0 ran, an earlier version that converts some images wrongly" in run["exit_code_meaning"]
         problem = run["improc_version_problem"]
-        assert problem.startswith("this run was made with ImProc 1.4.0. ") and "Install ImProc 1.4.1 before you convert" in problem
+        assert problem.startswith("this run was made with ImProc 1.4.0. ") and "Install ImProc 1.4.2 before you convert" in problem
         assert ("ImProc gave 1 warning(s)" in run["exit_code_meaning"]) is (run["steps"] == "catalog,convert")
 
     monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.1")

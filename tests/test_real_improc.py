@@ -33,10 +33,10 @@ from public_files import LIFETIME, SMALL, fetch
 SERVER = os.environ.get("IMPROC_MCP_REAL_SERVER")
 pytestmark = pytest.mark.skipif(not SERVER, reason="IMPROC_MCP_REAL_SERVER is not set: no real ImProc to test with")
 
-IMPROC_VERSIONS = ("1.4.1", "1.4.0", "1.3.1")         # one of them must be installed; the server is for the first one
+IMPROC_VERSIONS = ("1.4.2", "1.4.1", "1.4.0", "1.3.1")         # one of them must be installed; the server is for the first one
 # A version of ImProc that is being prepared, for example "1.5.0", when the environment has one: the server is not for it, and says so
 PREPARED = os.environ.get("IMPROC_MCP_REAL_PREPARED")
-RIGHT = (IMPROC_VERSIONS[0],) + ((PREPARED,) if PREPARED else ())            # these give every image its pixel size
+RIGHT = ("1.4.2", "1.4.1") + ((PREPARED,) if PREPARED else ())            # these give every image its pixel size
 # The commit of the ImProc clone under test (the workflow sets it from the clone at the tag); the records must
 # then name it. Without it the records may name any commit, or none (ImProc installed from a wheel: "git None"),
 # and run.log must name the same. With the value "none" (the workflow's wheel install) they must name none.
@@ -126,8 +126,9 @@ def only_the_version_is_a_problem(env):
         assert env["problems"] == [f"ImProc {PREPARED} is installed; this server is for ImProc {IMPROC_VERSIONS[0]}"]
     else:
         assert env["ok"] is False and len(env["problems"]) == 1
-        assert env["problems"][0].startswith(f"ImProc {env['improc_version']} is installed; this server is for ImProc 1.4.1")
-        assert "converts some images wrongly with the status ok" in env["problems"][0]
+        assert env["problems"][0].startswith(f"ImProc {env['improc_version']} is installed; this server is for ImProc 1.4.2 (it was tested with ")
+        assert ("converts some images wrongly with the status ok" in env["problems"][0]) is (env["improc_version"] not in RIGHT)
+        assert ("lost some bytes among its pixels" in env["problems"][0]) is (env["improc_version"] == "1.4.1")
 
 
 def plain(job):
@@ -176,7 +177,7 @@ def test_the_words_that_the_server_looks_for(real):
 
     env = real.talk(work)
     if env["improc_version"] not in RIGHT:
-        pytest.skip(f"the words are those of ImProc {IMPROC_VERSIONS[0]}")
+        pytest.skip("the words are those of ImProc 1.4.1 and later")
     code = "import improc, lmproc, os; print(*(os.path.dirname(os.path.abspath(m.__file__)) for m in (improc, lmproc)), sep='\\n')"
     folders = subprocess.run([env["executable"], "-I", "-c", code], capture_output=True, text=True, check=True).stdout.splitlines()
     texts = set().union(*map(texts_of, folders))
@@ -529,7 +530,7 @@ def test_what_the_check_of_a_full_run_does_not_notice(tmp_path):
     (table, figure, png, *source), run = small.talk(work)
     if run["improc_version"] not in RIGHT:
         pytest.skip("1.4.0 does not miss a PNG of render, 1.3.1 no figure either")
-    knows = any('"source_files_not_there"' in line for line in table[0]["console_tail"])        # a version after 1.4.1 that finds the table
+    knows = any('"source_files_not_there"' in line for line in table[0]["console_tail"])        # a version after 1.4.2 that finds the table
     assert [qa["exit_code"] for qa, _ in (table, figure, png)] == [int(knows), 1, 1], [qa["exit_code_meaning"] for qa, _ in (table, figure, png)]
     assert [check["exit_code"] for _, check in (table, figure, png)] == [1, 1, 1]
     assert source and all(qa["exit_code"] == 0 for qa, _ in source)
@@ -585,6 +586,23 @@ def test_the_pixel_size_of_a_made_up_palm_image(tmp_path):
     right = entry["improc_version"] in RIGHT
     assert pixel_size(entry) == pytest.approx(made_up_czi.RIGHT_UM if right else made_up_czi.CAMERA_PIXEL_UM)
     assert ("converted_by_earlier_version" in overview) is not right
+
+
+def test_a_file_that_lost_bytes_among_its_pixels(tmp_path):
+    """ImProc 1.4.2 refuses it. 1.4.1 makes an image with the status ok: the answer about its run then holds improc_version_note."""
+    palm = Real(tmp_path, "made_up_palm.czi")
+    made_up_czi.write_with_lost_bytes(palm.source)
+
+    async def work(call):
+        await call("improc_new_config", config_file=palm.config, sources=[palm.data], output_root=palm.out, timezone="Etc/UTC")
+        return await ended(call, await call("improc_convert", config_file=palm.config, wait_seconds=50))
+
+    job = palm.talk(work)
+    before = tuple(map(int, job["improc_version"].split(".")[:3])) < (1, 4, 2)
+    assert job["exit_code"] == int(not before), job["exit_code_meaning"]
+    assert ("SOURCE INCOMPLETE" in job["exit_code_meaning"]) is not before
+    assert job["series"]["verified_ok"] == int(before)
+    assert ("lost some bytes among its pixels" in job.get("improc_version_note", "")) is (job["improc_version"] == "1.4.1")
 
 
 def test_a_copy_that_states_another_pixel_size(tmp_path):

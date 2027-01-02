@@ -7,7 +7,7 @@ This server runs ImProc (https://github.com/reillyperovich/ImProc), which conver
 requests that published work which uses this server cite ImProc as:
 
   Perovich, R. J. (2026). ImProc: checked, repeatable processing of light- and electron-microscopy image data
-  (Version 1.4.1) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24947971
+  (Version 1.4.2) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24947971
 
 That DOI covers all versions; please give the version that you used, and name this server and its version as the way
 ImProc was run (see "Citation" in README.md, and CITATION.cff).
