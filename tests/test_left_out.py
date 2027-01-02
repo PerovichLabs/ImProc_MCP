@@ -2,6 +2,7 @@
 Images that a run did not convert although its exit code can be 0: series without an acquisition date, files taken for
 thumbnails, series left out by a rule, and series whose conversion ended with an error that stands in run.log only.
 """
+import csv
 import json
 import os
 
@@ -297,3 +298,75 @@ def test_a_record_with_thousands_of_source_files_fits():
     assert part["planes_returned"] > 200 and records.length(part) < records.MAX_ANSWER_CHARS + 1000
     few = {"status": "ok", "source_used_files_sha256": dict(list(files.items())[:30])}
     assert records.short_record(few) == few                        # not cut when it fits
+
+
+def test_a_copy_with_another_pixel_size(site, monkeypatch):
+    """Two files, the same pixels, two pixel sizes: ImProc converts one of them. It warns in the step catalog only, and the image is no
+    better after a run of the other steps."""
+    site.source("a", ["s1", ("s2", "DUPLICATE")])
+    site.configure()
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["plain_success"] is True and "other_pixel_sizes" not in run             # ImProc 1.4.1 does not say it
+    monkeypatch.setenv("FAKE_IMPROC_OTHER_SIZE", "1")
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["exit_code"] == 0 and run["plain_success"] is False and run["other_pixel_sizes"]["series_total"] == 1
+    assert run["warnings"]["lines_total"] == 1 and "ANOTHER PIXEL SIZE" in run["exit_code_meaning"]
+    for steps in ("convert", "render"):
+        later = site.api.convert(site.config, steps=steps, wait_seconds=WAIT)
+        assert later["exit_code"] == 0 and later["ok"] is True and later["plain_success"] is False and "warnings" not in later
+        assert "ANOTHER PIXEL SIZE IN A COPY: for 1 series" in later["exit_code_meaning"]
+    entry = site.api.read_records(site.config, "overview")["other_pixel_sizes"]["series"][0]
+    assert entry["series"] == "1" and "X 0.2 um here, 0.1 um there" in entry["duplicate_check"]
+
+
+def test_a_recording_that_can_be_incomplete(site, monkeypatch):
+    site.source("a", ["s1"])
+    site.configure()
+    monkeypatch.setenv("FAKE_IMPROC_OTHER_FILES", "1")
+    for steps in ("catalog,convert", "convert"):
+        run = site.api.convert(site.config, steps=steps, wait_seconds=WAIT)
+        assert run["exit_code"] == 0 and run["plain_success"] is False and run["recordings_in_doubt"]["source_files_total"] == 1
+    assert "RECORDINGS THAT CAN BE INCOMPLETE: 1 .oir files" in run["exit_code_meaning"]
+    assert site.api.read_records(site.config, "overview")["recordings_in_doubt"]["source_files"][0]["path"].endswith("a.fake")
+
+
+def table(folder, name, rows):
+    with open(folder / name, "w", encoding="utf8", newline="") as fh:
+        writer = csv.DictWriter(fh, list(dict.fromkeys(key for row in rows for key in row)))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def test_the_sizes_of_copies_are_compared_for_an_improc_that_does_not_say_it(tmp_path):
+    """The columns of catalog_series.csv of ImProc 1.4.1."""
+    def series(path, number, size, of=""):
+        return {"path": path, "series": number, "name": f"Image {number}", "action": "skip:duplicate-series" if of else "convert", "duplicate_of": of,
+                "physical_size_x_um": size, "physical_size_y_um": size, "physical_size_z_um": ""}
+    rows = [series("a.czi", 0, "0.1"), series("a.czi", 1, "0.1"), series("a.czi", 2, ""), series("a.lif", 0, "0.5"),
+            series("b.czi", 0, "0.2", "a.czi::s0"), series("c.czi", 0, "0.1000000001", "a.czi::s1"), series("d.czi", 0, "0.1", "a.czi::s2"),
+            series("b.lif", 0, "0.4", "a.lif::Image 0"), series("e.czi", 0, "0.3", "gone.czi::s0"),
+            {**series("f.czi", 0, "0.3"), "duplicate_of": "DIFFERENT-PIXELS: same key as a.czi::s0 (kept)"}]
+    table(tmp_path, "catalog_series.csv", rows)
+    found = records.other_pixel_sizes(str(tmp_path))
+    assert found["series_total"] == 3 and [e["source"] for e in found["series"]] == ["b.czi", "d.czi", "b.lif"]
+    assert found["series"][0]["duplicate_check"].endswith("a.czi series 0: X 0.2 um here, 0.1 um there; Y 0.2 um here, 0.1 um there")
+    assert "X 0.1 um here, none there" in found["series"][1]["duplicate_check"]
+    table(tmp_path, "catalog_series.csv", rows[:4])
+    assert records.other_pixel_sizes(str(tmp_path)) == {}
+
+
+def test_oir_recordings_of_which_only_the_first_file_is_the_same(tmp_path):
+    """The columns of catalog_files.csv of ImProc 1.4.1, which compares the first file only."""
+    def file(path, kind, sha="", size="9"):
+        return {"path": path, "bytes": size, "file_class": kind, "reason": "", "content_sha256": sha}
+    whole = [file("/one/r.oir", "duplicate", "1"), file("/one/r_00001", "other"), file("/two/r.oir", "raw", "1")]
+    same = [file("/three/q.oir", "raw", "2"), file("/three/q_00001", "other"), file("/four/s.oir", "duplicate", "2"), file("/four/s_00001", "other")]
+    table(tmp_path, "catalog_files.csv", whole + same)
+    found = records.recordings_in_doubt(str(tmp_path))
+    assert found["source_files_total"] == 2 and [e["path"] for e in found["source_files"]] == ["/one/r.oir", "/two/r.oir"]
+    assert "1 further file(s) here; duplicate" in found["source_files"][0]["reason"] and "0 further file(s) here; raw" in found["source_files"][1]["reason"]
+    table(tmp_path, "catalog_files.csv", same)
+    assert records.recordings_in_doubt(str(tmp_path)) == {}
+    same[-1]["bytes"] = "8"                      # a further file that was cut short
+    table(tmp_path, "catalog_files.csv", same)
+    assert records.recordings_in_doubt(str(tmp_path))["source_files_total"] == 2

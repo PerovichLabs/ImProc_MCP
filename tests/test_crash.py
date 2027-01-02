@@ -198,7 +198,7 @@ def test_exit_code_1_without_a_reason(site, monkeypatch, fault, begins):
     run = run_with(site, monkeypatch, fault)
     assert run["exit_code"] == 1 and run["exit_code_meaning"].startswith(begins)
     assert "It ended before it had written its manifests" in run["exit_code_meaning"]
-    assert ("Known issue 257 of ImProc 1.4.1" in run["exit_code_meaning"]) is (fault == "jpeg xr")
+    assert ("Known issue 257 of ImProc 1.4.2" in run["exit_code_meaning"]) is (fault == "jpeg xr")
     # a run with force that ended so has replaced files which no manifest lists
     site.api.convert(site.config, wait_seconds=WAIT)
     run = run_with(site, monkeypatch, fault, force=True)

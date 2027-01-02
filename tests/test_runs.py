@@ -15,9 +15,9 @@ WAIT = 50
 
 
 def test_environment(site, monkeypatch):
-    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.1")
+    monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.2")
     env = site.api.environment()
-    assert env["ok"] and env["java_and_bioformats_present"] and env["improc_version"] == "1.4.1"
+    assert env["ok"] and env["java_and_bioformats_present"] and env["improc_version"] == "1.4.2"
     monkeypatch.setenv("FAKE_IMPROC_NO_JAVA", "1")
     env = site.api.environment()
     assert not env["ok"] and not env["java_and_bioformats_present"]
@@ -177,6 +177,15 @@ def test_long_run_does_not_block_and_can_be_cancelled_and_resumed(site):
     again = site.api.convert(site.config, wait_seconds=WAIT)
     assert again["ok"] and again["series"]["verified_ok"] == 4
     assert sum("verified before" in line for line in again["run_log_tail"]) == done_before
+
+
+def test_a_run_that_is_stopped_with_steps_after_convert(site):
+    """What render and analyse had not finished is no failed conversion: the answer says what is to be run again."""
+    site.source("a", ["s1", "s2"])
+    site.configure(fake_sleep=3)
+    run = site.api.convert(site.config, "catalog,convert,render", wait_seconds=0)
+    end = site.api.cancel_job(run["job_id"])
+    assert end["state"] == "cancelled" and "stop during render or analyse leaves the converted images" in end["exit_code_meaning"]
 
 
 def test_lost_job_is_failed(site):

@@ -39,9 +39,10 @@ def directory_entry(position):
             + b"".join(struct.pack("<4siifi", *side) for side in sides))
 
 
-def write(path, slope=7):
-    """`slope`: another number makes another image, which ImProc does not take for a copy of the first."""
-    xml = METADATA.encode()
+def write(path, slope=7, camera_pixel_um=CAMERA_PIXEL_UM):
+    """`slope`: another number makes another image, which ImProc does not take for a copy of the first. `camera_pixel_um`: another pixel
+    size for the same pixels."""
+    xml = METADATA.replace(f"<Value>{CAMERA_PIXEL_UM}E-06<", f"<Value>{camera_pixel_um}E-06<").encode()
     pixels = b"".join(struct.pack("<H", (x * y + slope * x) % 60000) for y in range(STORED_PIXELS) for x in range(STORED_PIXELS))
     block_at = 32 + 512                                             # behind the first segment
     entry = directory_entry(block_at)
@@ -54,6 +55,29 @@ def write(path, slope=7):
                                                0, 0), room=512)
     with open(path, "wb") as fh:
         fh.write(first + block + directory + metadata)
+
+
+def write_with_lost_bytes(path):
+    """A file that lost 16 bytes in the middle of its pixels. All its tables stand before the pixels and one attachment behind them, so
+    that only the place of the attachment shows the loss. ImProc 1.4.2 refuses it; earlier versions make an image with shifted pixels."""
+    xml = METADATA.encode()
+    pixels = b"".join(struct.pack("<H", (x * y + 3 * x) % 60000) for y in range(STORED_PIXELS) for x in range(STORED_PIXELS))
+    metadata = segment(b"ZISRAWMETADATA", struct.pack("<ii", len(xml), 0) + b"\0" * 248 + xml)
+    metadata_at = 32 + 512
+    directory_at = metadata_at + len(metadata)
+    attachments_at = directory_at + len(segment(b"ZISRAWDIRECTORY", b"\0" * 128 + directory_entry(0)))
+    block_at = attachments_at + 32 + 256 + 128
+    entry = directory_entry(block_at)
+    directory = segment(b"ZISRAWDIRECTORY", struct.pack("<i", 1) + b"\0" * 124 + entry)
+    block = segment(b"ZISRAWSUBBLOCK", (struct.pack("<iiq", 0, 0, len(pixels)) + entry).ljust(256, b"\0") + pixels)
+    attachments = segment(b"ZISRAWATTDIR", struct.pack("<i", 1).ljust(256, b"\0")
+                          + (b"A1" + b"\0" * 10 + struct.pack("<qi", block_at + len(block), 0)).ljust(128, b"\0"))
+    first = segment(b"ZISRAWFILE", struct.pack("<iiii16s16siqqiq", 1, 0, 0, 0, FILE_ID, FILE_ID, 0, directory_at, metadata_at,
+                                               0, attachments_at), room=512)
+    block = block[:-len(pixels) // 2] + block[-len(pixels) // 2 + 16:]
+    with open(path, "wb") as fh:
+        fh.write(first + metadata + directory + attachments + block
+                 + segment(b"ZISRAWATTACH", struct.pack("<i", 64).ljust(256, b"\0") + b"x" * 64))
 
 
 if __name__ == "__main__":

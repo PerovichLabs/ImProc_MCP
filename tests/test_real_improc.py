@@ -11,6 +11,7 @@ folders, so every later test also reads what an earlier server left. The last te
 Every statement about a conversion is taken from what ImProc wrote: its exit code and its conversion records.
 """
 import ast
+import csv
 import datetime as dt
 import json
 import os
@@ -32,7 +33,10 @@ from public_files import LIFETIME, SMALL, fetch
 SERVER = os.environ.get("IMPROC_MCP_REAL_SERVER")
 pytestmark = pytest.mark.skipif(not SERVER, reason="IMPROC_MCP_REAL_SERVER is not set: no real ImProc to test with")
 
-IMPROC_VERSIONS = ("1.4.1", "1.4.0", "1.3.1")         # one of them must be installed; the server is for the first one
+IMPROC_VERSIONS = ("1.4.2", "1.4.1", "1.4.0", "1.3.1")         # one of them must be installed; the server is for the first one
+# A version of ImProc that is being prepared, for example "1.5.0", when the environment has one: the server is not for it, and says so
+PREPARED = os.environ.get("IMPROC_MCP_REAL_PREPARED")
+RIGHT = ("1.4.2", "1.4.1") + ((PREPARED,) if PREPARED else ())            # these give every image its pixel size
 # The commit of the ImProc clone under test (the workflow sets it from the clone at the tag); the records must
 # then name it. Without it the records may name any commit, or none (ImProc installed from a wheel: "git None"),
 # and run.log must name the same. With the value "none" (the workflow's wheel install) they must name none.
@@ -115,16 +119,20 @@ def only_the_version_is_a_problem(env):
     assert env["matrix_calculation_works"] is True
     if env["improc_version"] == IMPROC_VERSIONS[0]:
         assert env["ok"] is True and env["problems"] == []
+    elif env["improc_version"] == PREPARED:
+        assert env["ok"] is False
+        assert env["problems"] == [f"ImProc {PREPARED} is installed; this server is for ImProc {IMPROC_VERSIONS[0]}"]
     else:
         assert env["ok"] is False and len(env["problems"]) == 1
-        assert env["problems"][0].startswith(f"ImProc {env['improc_version']} is installed; this server is for ImProc 1.4.1")
-        assert "converts some images wrongly with the status ok" in env["problems"][0]
+        assert env["problems"][0].startswith(f"ImProc {env['improc_version']} is installed; this server is for ImProc 1.4.2 (it was tested with ")
+        assert ("converts some images wrongly with the status ok" in env["problems"][0]) is (env["improc_version"] not in RIGHT)
+        assert ("lost some bytes among its pixels" in env["problems"][0]) is (env["improc_version"] == "1.4.1")
 
 
 def plain(job):
     """Whether a run is a plain success, or would be one but for an earlier ImProc, which the answer then names."""
     reasons = job["exit_code_meaning"].split("NOT A PLAIN SUCCESS: ")[1:]
-    if job["improc_version"] == IMPROC_VERSIONS[0]:
+    if job["improc_version"] in RIGHT:
         assert "improc_version_problem" not in job
         return job["plain_success"] is True and not reasons
     assert job["plain_success"] is False and "converts some images wrongly with the status ok" in job["improc_version_problem"]
@@ -138,7 +146,7 @@ def test_environment(real):
 
     env = real.talk(work)
     print(show(env))
-    assert env["improc_version"] in IMPROC_VERSIONS and env["java_and_bioformats_present"] is True
+    assert env["improc_version"] in (*IMPROC_VERSIONS, PREPARED) and env["java_and_bioformats_present"] is True
     only_the_version_is_a_problem(env)
     assert env["roots"] == [real.root]
     # the server was started by its path: ImProc's Python is the one of that environment
@@ -166,14 +174,14 @@ def test_the_words_that_the_server_looks_for(real):
         return await call("improc_environment")
 
     env = real.talk(work)
-    if env["improc_version"] != IMPROC_VERSIONS[0]:
-        pytest.skip(f"the words are those of ImProc {IMPROC_VERSIONS[0]}")
+    if env["improc_version"] not in RIGHT:
+        pytest.skip("the words are those of ImProc 1.4.1 and later")
     code = "import improc, lmproc, os; print(*(os.path.dirname(os.path.abspath(m.__file__)) for m in (improc, lmproc)), sep='\\n')"
     folders = subprocess.run([env["executable"], "-I", "-c", code], capture_output=True, text=True, check=True).stdout.splitlines()
     texts = set().union(*map(texts_of, folders))
     begins, parts = "the source file ", ("is incomplete", "cannot be converted as it is")      # put together in lmproc/complete.py
     assert (api.CUT_LINE, api.WHOLE_LINE) == tuple(begins + part for part in parts)
-    words = [begins + "{}: {}", *parts, api.SUSPECT_LINE, "series not converted", api.HEAP_MAY_FAIL, *api.IN_THE_RECORDS, api.OWN_ERROR,
+    words = [begins + "{}: {}", *parts, api.SUSPECT_LINE, "series not converted", api.HEAP_MAY_FAIL, api.TABLE_NOT_USED[0], *api.IN_THE_RECORDS, api.OWN_ERROR,
              api.OWN_STOP, api.EARLIER_RUN, "provenance manifest: ", "NOT rendered because their conversion is not verified",
              "render: no PNG of ", ": not-verified (", "conversion status ", api.REPLACED_LINE, "status {}", "WARNING convert: ",
              "qa_full_run: WARNING: ", "  WARNING the source: ", "  pixels of the source: NOT CONFIRMED", "; the checked file has none",
@@ -182,6 +190,8 @@ def test_the_words_that_the_server_looks_for(real):
              records.NO_SERIES, records.THUMBNAIL, *records.WITHOUT_PIXELS, *records.PHOTOS, records.OWN_OUTPUT, records.OTHER_SOURCE, *records.OUTPUT_FAULTS,
              "output_bytes", "pixel_size_compared_later", records.SOURCE_REFUSED, records.SUSPECT_REFUSED, records.NOT_CONVERTED, records.WRONG_PIXEL_SIZE, records.CUT_PHOTO,
              *records.LOOK_AT, records.NO_DATE, records.TOO_LONG, records.OTHER_PART]
+    if env["improc_version"] == PREPARED:              # words that no released version has yet
+        words += [api.TABLE_NOT_USED[1], records.OTHER_SIZE, "duplicate_check", records.OTHER_FILES]
     assert [w for w in words if not any(w in text for text in texts)] == []
     for pattern in (api.UNDATED, api.STOP_LINE):
         assert any(pattern.match(text.replace("{}", "3")) for text in texts), pattern.pattern
@@ -376,7 +386,7 @@ def test_an_output_with_another_size(real):
         job, log, status = real.talk(work)
     finally:
         os.truncate(victim, size)
-    of_141 = job["improc_version"] == IMPROC_VERSIONS[0]
+    of_141 = job["improc_version"] in RIGHT
     assert job["state"] == "finished" and job["exit_code"] == (1 if of_141 else 0), show(job)
     assert job["plain_success"] is False and "OUTPUT CHANGED: of 1 series" in job["exit_code_meaning"]
     assert [r["status"] for r in log["rows"]].count("OUTPUT_CHANGED") == (1 if of_141 else 0)
@@ -489,6 +499,38 @@ def test_render_and_analyse(lifetime):
     assert qa["exit_code"] == 0 and qa["ok"] is True, qa["exit_code_meaning"]
 
 
+def test_what_the_check_of_a_full_run_does_not_notice(tmp_path):
+    """The answer about exit code 0 names these: a table beside a figure and a source file that are gone."""
+    small = Real(tmp_path)
+
+    async def work(call):
+        await call("improc_new_config", config_file=small.config, sources=[small.data], output_root=small.out, timezone="Etc/UTC")
+        run = await ended(call, await call("improc_convert", config_file=small.config, steps="catalog,convert,render,analyse",
+                                           wait_seconds=50))
+        assert run["exit_code"] == 0, run["exit_code_meaning"]
+        made = [os.path.join(folder, name) for folder, _, names in os.walk(small.out) for name in names
+                if os.path.basename(folder) in ("analysis", "png")]
+        gone = [next(p for p in made if p.endswith("_intensity.csv")),                     # not noticed
+                next(p for p in made if p.endswith("_intensity.png")), next(p for p in made if "/png/" in p.replace(os.sep, "/")),
+                *(os.path.join(folder, name) for folder, _, names in os.walk(small.data) for name in names)]     # the source
+        seen = []
+        for path in gone:
+            os.rename(path, path + "_kept")
+            seen.append((await ended(call, await call("improc_qa", config_file=small.config, wait_seconds=50)),
+                         await ended(call, await call("improc_verify_output", target=small.out, wait_seconds=50))))
+            os.rename(path + "_kept", path)
+        return seen, run
+
+    (table, figure, png, *source), run = small.talk(work)
+    if run["improc_version"] not in RIGHT:
+        pytest.skip("1.4.0 does not miss a PNG of render, 1.3.1 no figure either")
+    knows = any('"source_files_not_there"' in line for line in table[0]["console_tail"])        # a version after 1.4.2 that finds the table
+    assert [qa["exit_code"] for qa, _ in (table, figure, png)] == [int(knows), 1, 1], [qa["exit_code_meaning"] for qa, _ in (table, figure, png)]
+    assert [check["exit_code"] for _, check in (table, figure, png)] == [1, 1, 1]
+    assert source and all(qa["exit_code"] == 0 for qa, _ in source)
+    assert knows or "improc_verify_output names such a file of the output" in table[0]["exit_code_meaning"]
+
+
 def test_analyse_of_a_series_that_was_never_converted(tmp_path):
     """Every version ends with exit code 0. ImProc 1.4.0 and later give a warning, 1.3.1 says nothing of the series: the server finds it
     by the same selection as ImProc."""
@@ -535,9 +577,177 @@ def test_the_pixel_size_of_a_made_up_palm_image(tmp_path):
     job, entry, check, overview = palm.talk(work)
     assert job["exit_code"] == 0 and plain(job) and job["series"]["verified_ok"] == 1, job["exit_code_meaning"]
     assert check["exit_code"] == 0, check["exit_code_meaning"]
-    right = entry["improc_version"] == IMPROC_VERSIONS[0]
+    right = entry["improc_version"] in RIGHT
     assert pixel_size(entry) == pytest.approx(made_up_czi.RIGHT_UM if right else made_up_czi.CAMERA_PIXEL_UM)
     assert ("converted_by_earlier_version" in overview) is not right
+
+
+def test_a_file_that_lost_bytes_among_its_pixels(tmp_path):
+    """ImProc 1.4.2 refuses it. 1.4.1 makes an image with the status ok: the answer about its run then holds improc_version_note."""
+    palm = Real(tmp_path, "made_up_palm.czi")
+    made_up_czi.write_with_lost_bytes(palm.source)
+
+    async def work(call):
+        await call("improc_new_config", config_file=palm.config, sources=[palm.data], output_root=palm.out, timezone="Etc/UTC")
+        return await ended(call, await call("improc_convert", config_file=palm.config, wait_seconds=50))
+
+    job = palm.talk(work)
+    before = tuple(map(int, job["improc_version"].split(".")[:3])) < (1, 4, 2)
+    assert job["exit_code"] == int(not before), job["exit_code_meaning"]
+    assert ("SOURCE INCOMPLETE" in job["exit_code_meaning"]) is not before
+    assert job["series"]["verified_ok"] == int(before)
+    assert ("lost some bytes among its pixels" in job.get("improc_version_note", "")) is (job["improc_version"] == "1.4.1")
+
+
+def test_a_copy_that_states_another_pixel_size(tmp_path):
+    """ImProc converts one of two files with the same pixels; 1.4.1 says nothing of the other size."""
+    archive = Real(tmp_path, "made_up_palm.czi")
+    made_up_czi.write(os.path.join(archive.data, "other_size.czi"), camera_pixel_um=0.2)
+
+    async def work(call):
+        await call("improc_new_config", config_file=archive.config, sources=[archive.data], output_root=archive.out, timezone="Etc/UTC")
+        return [await ended(call, await call("improc_convert", config_file=archive.config, steps=steps, wait_seconds=50))
+                for steps in ("catalog,convert", "convert")]
+
+    jobs = archive.talk(work)
+    if jobs[0]["improc_version"] not in RIGHT:
+        pytest.skip("an earlier version gives such an image a wrong size, and its runs are no plain success anyway")
+    for job in jobs:
+        assert job["exit_code"] == 0 and job["ok"] is True and job["plain_success"] is False
+        assert job["other_pixel_sizes"]["series_total"] == 1 and "ANOTHER PIXEL SIZE IN A COPY" in job["exit_code_meaning"]
+        assert "0.02 um" in job["other_pixel_sizes"]["series"][0]["duplicate_check"]
+
+
+def test_an_image_that_is_converted_again_after_the_report(tmp_path):
+    """All steps, then a new copy with another pixel size and the default steps: the pictures are moved aside, and the table of the
+    report still has the earlier size. Both answers say it. An image whose source is gone stays, and the overview names it."""
+    archive = Real(tmp_path, "one.czi")
+    second = os.path.join(archive.data, "two.czi")
+    made_up_czi.write(second, slope=5)
+
+    async def work(call):
+        async def run(**options):
+            return await ended(call, await call("improc_convert", config_file=archive.config, wait_seconds=50, **options))
+
+        async def read(what="overview"):
+            return await call("improc_read_records", config_file=archive.config, what=what)
+        await call("improc_new_config", config_file=archive.config, sources=[archive.data], output_root=archive.out, timezone="Etc/UTC")
+        first = await run(steps="catalog,convert,render,report")
+        fresh = await read("conversion_log")
+        time.sleep(1.1)                                                       # the records have whole seconds
+        made_up_czi.write(second, slope=5, camera_pixel_um=0.4)
+        again = await run()
+        old = await read("conversion_log")
+        os.remove(second)
+        await run()
+        return first, fresh, again, old, await read()
+
+    first, fresh, again, old, overview = archive.talk(work)
+    assert first["exit_code"] == 0 and "PICTURES MOVED ASIDE" not in first["exit_code_meaning"], first["exit_code_meaning"]
+    assert "OUT OF DATE" not in fresh["note"] and "OUT OF DATE: 1 conversion record(s)" in old["note"]
+    assert again["exit_code"] == 0
+    # an ImProc before 1.4.1 leaves the pictures in their place, without a word: it has no such line
+    assert ("PICTURES MOVED ASIDE" in again["exit_code_meaning"]) is (again["improc_version"] in RIGHT), again["exit_code_meaning"]
+    kept = overview["ome_tiffs_not_in_the_catalogue"]
+    assert kept["files_total"] == 1 and os.path.basename(kept["files"][0]).startswith("two"), kept
+
+
+def test_two_configurations_with_one_output_root(tmp_path):
+    """Two files of the same name in two source folders, one output_root: ImProc puts the image of the second one in the place of the first.
+    The run of the first configuration is then no plain success any more, and its series has no verified image."""
+    archive = Real(tmp_path, "one.czi")
+    other = os.path.join(archive.root, "other")
+    os.makedirs(other)
+    made_up_czi.write(os.path.join(other, "one.czi"), slope=90)
+    configs = [(archive.config, archive.data), (os.path.join(archive.root, "second.yaml"), other)]
+
+    async def work(call):
+        jobs = []
+        for n, (config, data) in enumerate(configs):
+            await call("improc_new_config", config_file=config, sources=[data], output_root=archive.out, timezone="Etc/UTC",
+                       work_dir=os.path.join(archive.root, f"work{n}"))
+            jobs.append(await ended(call, await call("improc_convert", config_file=config, wait_seconds=50)))
+        return (*jobs, await call("improc_job_status", job_id=jobs[0]["job_id"]),
+                await call("improc_read_records", config_file=archive.config, what="series_status"))
+
+    first, second, now, status = archive.talk(work)
+    if first["improc_version"] not in RIGHT:
+        pytest.skip("a run of an earlier version on such an image is no plain success anyway")
+    assert plain(first), first["exit_code_meaning"]
+    # an ImProc after 1.4.2 says itself that the second run puts its image in the place of the first
+    assert plain(second) or "two source files have this output name" in second["warnings"]["lines"][0], second["exit_code_meaning"]
+    assert now["plain_success"] is False and "OUTPUT NOT THERE NOW: 1 series" in now["exit_code_meaning"]
+    assert [e["status"] for e in status["series"]] == ["RECORD_OF_ANOTHER_SOURCE"]
+
+
+
+
+def read_from_disk(work_dir):
+    """The status of each series that the catalogue marks to convert, from its record and its OME-TIFF, without the server's code."""
+    found = {}
+    with open(os.path.join(work_dir, "catalog_series.csv"), encoding="utf-8-sig", newline="") as fh:
+        for row in csv.DictReader(fh):
+            if row["action"] == "convert":
+                record = row["out_tif"].replace("/tif/", "/meta/").replace(".ome.tif", ".conversion.json")
+                status = "NO_RECORD"
+                if os.path.exists(record):
+                    with open(record, encoding="utf8") as text:
+                        status = json.load(text)["status"]
+                    if status == "ok" and not os.path.exists(row["out_tif"]):
+                        status = "OUTPUT_MISSING"
+                found[row["out_base"]] = status
+    return found
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the reading of the disk splits the paths at /")
+def test_a_history_of_damaged_removed_and_repeated_files(tmp_path):
+    """A small fixed part of a trial with random jobs. After each run the counts of the answer are those of the disk, and a plain
+    success is one: every source file that is there has its image."""
+    archive = Real(tmp_path, "one.czi")
+    path = {name: os.path.join(archive.data, name) for name in ("one.czi", "two.czi", "copy.czi", "broken.czi")}
+    made_up_czi.write(path["two.czi"], slope=3)
+    shutil.copy(path["one.czi"], path["copy.czi"])
+    with open(path["broken.czi"], "wb") as fh:
+        fh.write(b"this is no image\n" * 9)
+
+    async def work(call):
+        await call("improc_new_config", config_file=archive.config, sources=[archive.data], output_root=archive.out, timezone="Etc/UTC")
+
+        async def run(steps, plain_success, code=0, **options):
+            job = await ended(call, await call("improc_convert", config_file=archive.config, steps=steps, wait_seconds=50, **options))
+            assert (job["exit_code"], job["plain_success"]) == (code, plain_success), job["exit_code_meaning"]
+            await same()
+            return job
+
+        async def same():
+            disk = read_from_disk(os.path.join(archive.out, "_pipeline"))
+            answer = await call("improc_read_records", config_file=archive.config, what="series_status")
+            assert {entry["out_base"]: entry["status"] for entry in answer["series"]} == disk
+            counts = (await call("improc_read_records", config_file=archive.config))["series"]
+            assert counts["verified_ok"] == list(disk.values()).count("ok")
+            assert sum(counts["by_status"].values()) == counts["to_convert"] == len(disk)
+            return disk
+
+        first = await run("catalog,convert", False, code=1)
+        if first["improc_version"] not in RIGHT:
+            return False
+        assert first["series"]["verified_ok"] == 2 and first["unreadable_source_files"]["source_files_total"] == 1
+        # exit code 0, for this step had nothing to do with the broken file: it has no image all the same
+        again = await run("convert", False)
+        assert "LACKS PART OF THE SOURCES: 1 source file(s) that could not be opened" in again["exit_code_meaning"]
+        os.remove(path["broken.czi"])
+        await run("catalog,convert", True)
+        entry = (await call("improc_read_records", config_file=archive.config, what="series_status"))["series"][0]
+        os.remove(entry["ome_tiff"])
+        assert sorted((await same()).values()) == ["OUTPUT_MISSING", "ok"]
+        await run("catalog,convert", True)
+        made_up_czi.write(path["broken.czi"], slope=5)                      # the file, copied again
+        last = await run("catalog,convert,report", True, jobs=2)
+        assert last["series"]["verified_ok"] == last["series"]["to_convert"] == 3
+        return True
+
+    if not archive.talk(work):
+        pytest.skip("the runs of an earlier version are no plain success anyway")
 
 
 @pytest.mark.skipif(not EARLIER, reason="IMPROC_MCP_REAL_EARLIER is not set: no earlier ImProc to upgrade from")
@@ -575,7 +785,7 @@ def test_an_upgrade_from_an_earlier_version(tmp_path):
     assert job["exit_code"] == 1 and "ImProc says: STOPPED: ImProc 1.4.0 or an earlier version wrote the catalogue" in job["exit_code_meaning"]
     # step 2: the catalogue of the earlier version does not hold the size that a .czi states; the pixel sizes are not confirmed
     job, status, czi = run("convert")
-    assert job["exit_code"] == 0 and job["improc_version"] == IMPROC_VERSIONS[0] and job["plain_success"] is False
+    assert job["exit_code"] == 0 and job["improc_version"] in RIGHT and job["plain_success"] is False
     assert any("could not be confirmed" in line for line in job["warnings"]["lines"])
     assert status["converted_by_earlier_version"]["series_total"] == n
     # step 3, first the catalogue alone: both images are named, and their records still say ok
@@ -589,7 +799,7 @@ def test_an_upgrade_from_an_earlier_version(tmp_path):
     assert job["series"]["records_written_by_this_job"] == {"ok": 1, "WRONG_PIXEL_SIZE": 1}
     assert czi["gone.czi"]["status"] == "WRONG_PIXEL_SIZE" and czi["gone.czi"]["verified"] is False
     entry = czi["made_up_palm.czi"]
-    assert entry["verified"] is True and entry["improc_version"] == IMPROC_VERSIONS[0] and pixel_size(entry) == pytest.approx(right)
+    assert entry["verified"] is True and entry["improc_version"] in RIGHT and pixel_size(entry) == pytest.approx(right)
     # the images that were right stay as they are
     assert status["verified_ok"] == n - 1 and status["converted_by_earlier_version"]["series_total"] == n - 2
     # a new catalogue does not hold the image without a source file: only the lines of the run name it

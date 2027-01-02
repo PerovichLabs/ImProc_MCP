@@ -28,9 +28,9 @@ the lines that the convert step gives as "WARNING convert: ...". The outcome "no
 that its record does not hold when the file was converted before. The step render makes nothing and names the series that
 have no verified output, in the words of both versions. A run without the catalogue step stops before it does anything when the
 catalogue names folders outside output_root. With FAKE_IMPROC_VERSION=1.3.1 it does not, and render has the words of 1.3.1; the
-version is 1.4.1 when nothing is set, and the first line of a run names it.
+version is 1.4.2 when nothing is set, and the first line of a run names it.
 
-As in ImProc 1.4.1: a series with "WRONG_SIZE" gets a wrong pixel size from every version before 1.4.1, with the status ok.
+As in ImProc 1.4.1 and later: a series with "WRONG_SIZE" gets a wrong pixel size from every version before 1.4.1, with the status ok.
 1.4.1 finds it when it has made the catalogue itself (column catalog_version). A run without the step convert then names it, and
 the record still says ok. With that step it is converted again when the source file is there; when that is gone, it counts as
 failed and the record gets the status WRONG_PIXEL_SIZE. Images that a new catalogue does not hold, because their source file is
@@ -283,7 +283,8 @@ def catalog(cfg, work):
                     found.append([path, "", "unreadable", f"no image series in the container ({os.path.getsize(path)} "
                                   "B; stand-in)", ""])
                     continue
-                found.append([path, len(listed), "raw", "", ""])
+                found.append([path, len(listed), "raw", "another .oir begins with the same file and goes on in other files: one of them can be "
+                              "incomplete" if os.environ.get("FAKE_IMPROC_OTHER_FILES") else "", ""])
                 session = os.path.join(cfg["output_root"], os.path.splitext(name)[0])
                 for i, series in enumerate(listed):
                     base = f"{os.path.splitext(name)[0]}_{series['name']}"
@@ -294,13 +295,21 @@ def catalog(cfg, work):
                                  "out_tif": os.path.join(session, "ome", base + ".ome.tif")})
     with open(os.path.join(work, "catalog_files.csv"), "w", encoding="utf8", newline="") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["path", "n_series", "file_class", "reason", "converted_copy"])
+        same = bool(os.environ.get("FAKE_IMPROC_SAME_PIXEL_FILES"))      # a copy of the kind .oif: equal pixel files, another header
+        writer.writerow(["path", "n_series", "file_class", "reason", "converted_copy"] + ["canonical_copy", "duplicate_relation"] * same)
         writer.writerows(found)
+        if same:
+            writer.writerow([found[0][0] + "2", 1, "skip", "", "", found[0][0], "same-pixels-different-header"])
     with open(os.path.join(work, "catalog_series.csv"), "w", encoding="utf8", newline="") as fh:
-        writer = csv.DictWriter(fh, COLUMNS + ([] if EARLIER else ["catalog_version"]))
+        copies = [row for row in rows if row["action"] == "skip:duplicate-series"] if os.environ.get("FAKE_IMPROC_OTHER_SIZE") else []
+        for row in copies:                 # as ImProc says it since 1.4.2
+            row["duplicate_check"] = "same pixels, but another pixel size than x series 0, which is converted: X 0.2 um here, 0.1 um there"
+        writer = csv.DictWriter(fh, COLUMNS + ([] if EARLIER else ["catalog_version"]) + ["duplicate_check"] * bool(copies))
         writer.writeheader()
         writer.writerows(rows if EARLIER else [{**row, "catalog_version": VERSION} for row in rows])
     log(work, f"catalog: {len(rows)} series")
+    for row in copies:
+        log(work, f"WARNING {row['path']} series {row['series']} is not converted: {row['duplicate_check']}. The scale bar is that of the converted file")
     for text in cfg.get("fake_catalog_warnings") or ():
         log(work, f"  WARNING: {text}")
     if inside and not EARLIER:

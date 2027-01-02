@@ -28,7 +28,7 @@ def record_file(site, name, series="s1"):
 
 
 # ---------------------------------------------------------------- versions
-@pytest.mark.parametrize("version, tested, older", [("1.4.1", True, False), ("1.4.0", True, True), ("1.3.1", True, True),
+@pytest.mark.parametrize("version, tested, older", [("1.4.2", True, False), ("1.4.1", True, False), ("1.4.0", True, True), ("1.3.1", True, True),
                                                     ("1.3.0", False, True), ("1.4", False, True), ("1.4.1rc1", False, False),
                                                     ("1.5.0", False, False), ("1.10.0", False, False), ("2.0", False, False),
                                                     ("unknown", False, False)])
@@ -36,14 +36,16 @@ def test_the_version_this_server_is_for(site, monkeypatch, version, tested, olde
     """Any other version is a problem that is named and refuses nothing; of an earlier one the answer says what it gets wrong."""
     monkeypatch.setenv("FAKE_IMPROC_VERSION", version)
     env = site.api.environment()
-    assert env["improc_version"] == version and env["improc_versions_expected"] == list(IMPROC_VERSIONS) == ["1.4.1"]
+    assert env["improc_version"] == version and env["improc_versions_expected"] == list(IMPROC_VERSIONS) == ["1.4.2"]
     if version in IMPROC_VERSIONS:
         assert env["ok"] is True and env["problems"] == []
     else:
         assert env["ok"] is False and len(env["problems"]) == 1
-        assert env["problems"][0].startswith(f"ImProc {version} is installed; this server is for ImProc 1.4.1")
+        assert env["problems"][0].startswith(f"ImProc {version} is installed; this server is for ImProc 1.4.2")
         assert (f"(it was tested with {version} too)" in env["problems"][0]) is tested
         assert ("converts some images wrongly with the status ok" in env["problems"][0]) is older
+        # 1.4.1 has a smaller fault, which needs a damaged source file: it is named, and a run of 1.4.1 can be a plain success
+        assert ("lost some bytes among its pixels" in env["problems"][0]) is (version == "1.4.1")
     assert tested is (version in IMPROC_VERSIONS + EARLIER_VERSIONS)
     assert all(known in INSTRUCTIONS for known in IMPROC_VERSIONS)
     site.source("a", ["s1"])
@@ -51,6 +53,7 @@ def test_the_version_this_server_is_for(site, monkeypatch, version, tested, olde
     run = site.api.convert(site.config, wait_seconds=WAIT)
     assert run["ok"] is True and run.get("improc_version") == (None if version == "unknown" else version)
     assert run["plain_success"] is (not older) and ("improc_version_problem" in run) is older
+    assert ("improc_version_note" in run) is (version == "1.4.1")
 
 
 @pytest.mark.parametrize("line, version", [
@@ -72,7 +75,7 @@ def test_an_answer_about_a_run_says_what_an_earlier_improc_gets_wrong(site, monk
         assert run["exit_code"] == 0 and run["ok"] is True and run["plain_success"] is False and run["improc_version"] == "1.4.0"
         assert "ImProc 1.4.0 ran, an earlier version that converts some images wrongly" in run["exit_code_meaning"]
         problem = run["improc_version_problem"]
-        assert problem.startswith("this run was made with ImProc 1.4.0. ") and "Install ImProc 1.4.1 before you convert" in problem
+        assert problem.startswith("this run was made with ImProc 1.4.0. ") and "Install ImProc 1.4.2 before you convert" in problem
         assert ("ImProc gave 1 warning(s)" in run["exit_code_meaning"]) is (run["steps"] == "catalog,convert")
 
     monkeypatch.setenv("FAKE_IMPROC_VERSION", "1.4.1")
@@ -391,6 +394,11 @@ def test_what_a_check_says_beside_its_result(site, monkeypatch):
     assert sources["exit_code"] == 0 and sources["warnings"]["lines_total"] == 1 and "b.fake" in sources["warnings"]["lines"][0]
     monkeypatch.delenv("FAKE_IMPROC_QA_WARNING")
     assert "warnings" not in site.api.qa(site.config, wait_seconds=WAIT)
+    # a warning of a module that the check uses has no "qa_full_run:" in front
+    monkeypatch.setenv("FAKE_IMPROC_QA_LINE", "WARNING: source_hashes.csv cannot be read (PermissionError: x)")
+    qa = site.api.qa(site.config, wait_seconds=WAIT)
+    assert qa["exit_code"] == 0 and qa["warnings"]["lines"] == ["WARNING: source_hashes.csv cannot be read (PermissionError: x)"]
+    assert "improc_verify_output names such a file of the output" in qa["exit_code_meaning"]          # what exit code 0 does not say
 
 
 def test_a_photo_of_a_slide_that_is_not_whole(site):
@@ -465,6 +473,23 @@ def test_a_warning_about_the_java_heap_that_did_not_come_true(site):
     run = site.api.convert(site.config, wait_seconds=WAIT)
     assert run["warnings"]["lines_total"] == 1 and run["plain_success"] is True
     assert "NOT A PLAIN SUCCESS" not in run["exit_code_meaning"]
+
+
+@pytest.mark.parametrize("said", api.TABLE_NOT_USED)
+def test_a_table_of_hashes_that_could_not_be_used(site, said):
+    """ImProc names it, and it changes no image: the line is given, and the run is a plain success all the same."""
+    site.source("a", ["s1"])
+    table = f"content_hashes.csv cannot be used (PermissionError). {said}"
+    site.configure(fake_warnings=[table])
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["warnings"]["lines"] == ["WARNING convert: " + table] and run["plain_success"] is True
+    assert "NOT A PLAIN SUCCESS" not in run["exit_code_meaning"]
+    # beside a warning that counts, the number is that of the ones that count
+    with open(site.config, "a", encoding="utf8") as fh:
+        fh.write(f"fake_warnings: {json.dumps([table, 'a run manifest of the output folder cannot be read'])}\n")
+    run = site.api.convert(site.config, wait_seconds=WAIT)
+    assert run["warnings"]["lines_total"] == 2 and run["plain_success"] is False
+    assert "ImProc gave 1 warning(s)" in run["exit_code_meaning"] and "of its 2 lines the others are" in run["exit_code_meaning"]
 
 
 def test_marked_files_are_explained_once(site):

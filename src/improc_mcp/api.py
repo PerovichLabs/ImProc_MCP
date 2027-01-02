@@ -45,8 +45,9 @@ PIPELINE_CODES = {
        "not be written (console: 'manifest for ... not written': its new files are then in no manifest)",
     2: "wrong command line or configuration, or the run could not start (for example no Java or Bio-Formats in "
        "ImProc's environment, or work_dir not writable); nothing was run",
-    130: "the run was stopped from outside (Ctrl+C or a signal); failed. The series in work and those behind them were not "
-         "converted, and no record says so: start the same steps again, with force if this run had it",
+    130: "the run was stopped from outside (Ctrl+C or a signal); failed. What the step at work then had not finished was not done, and no "
+         "record says so (series counts what is converted, run_log_tail shows how far the run came): start the same steps again, "
+         "with force if this run had it",
 }
 VERIFY_OUTPUT_CODES = {
     0: "every data file listed in the manifests (images, tables, metadata) has the recorded SHA-256, and no listed "
@@ -76,7 +77,7 @@ VERIFY_SERIES_CODES = {
     1: "not verified: the console names each check that failed in a line that begins with FAIL. That can be the pixels "
        "or only metadata, for example channel names or the pixel size; without such a line the manifest of the check "
        "could not be written",
-    2: "nothing was verified; the console says why. For example a file cannot be read (also an OME-TIFF that is cut very short), "
+    2: "nothing was verified; the console says why. For example a file cannot be read (sometimes also an OME-TIFF that is cut very short), "
        "the source file is incomplete, or it cannot be converted as it is or a second reader finds other pixels in it (both since "
        "ImProc 1.4.1), the series is not there, "
        "ImProc refuses the output folder, the layout of the OME-TIFF or, since 1.4.1, a photo of the slide or its label that "
@@ -85,7 +86,7 @@ VERIFY_SERIES_CODES = {
 }
 QA_CODES = {
     0: "every series in scope was converted and analysed. A series that the catalogue holds back or leaves out is not in scope "
-       "(improc_read_records what=overview names them). This code does not say that an image made by an earlier version of "
+       "(improc_read_records what=overview counts them, and names the series held back for want of an acquisition date). This code does not say that an image made by an earlier version of "
        "ImProc is right: what=overview counts these as converted_by_earlier_version. Figures or tables that an earlier version "
        "can have made wrongly, or with another display range than render uses now, count as analysed when they cannot be made "
        "again, for example because the .lif is not there: at most the column reason of reports/qa_series_status.csv says so "
@@ -93,7 +94,11 @@ QA_CODES = {
        "ImProc 1.4.0 does not see that an OME-TIFF was cut short (what=series_status names it with every version: "
        "OUTPUT_CHANGED), that a source file was changed or that a PNG of render is gone or empty, and in an archive that was "
        "copied after the step catalog it checks the original. ImProc 1.3.1 reads only the status in the records: it does not "
-       "see either that an OME-TIFF or a figure is gone, or that the analysis is of an earlier image",
+       "see either that an OME-TIFF or a figure is gone, or that the analysis is of an earlier image. ImProc 1.4.2 and "
+       "earlier versions do not notice, and say nothing, when one of these is gone: a source file (or it is cut short now), a table "
+       "or .json file beside a figure (<base>__..._intensity.csv, ..._t_profile.csv, ..._spectral_windows.csv), a file in meta/ "
+       "other than the conversion.json, or most of the tables in work_dir. improc_verify_output names such a file of the output, and "
+       "improc_check_sources a source file that is cut short",
     1: "not shown to be complete. (1) At least one series in scope was not converted or not analysed, or its OME-TIFF is gone "
        "(since ImProc 1.4.0) or, since 1.4.1, has another number of bytes than its record says or a pixel size that an earlier "
        "version got wrong, or its source file was changed since the conversion, or its analysis is not complete or (since "
@@ -108,7 +113,7 @@ QA_CODES = {
        "console then says NOT VERIFIED, and that nothing was checked. The check needs the steps render and analyse, which are "
        "not among the default steps of improc_convert; a copy of an archive is compared with its manifests by "
        "improc_verify_output. (4) Since 1.4.0: only the manifest of this check could not be written (console: 'manifest for "
-       "... not written'). When an earlier version of ImProc made the outputs, ImProc 1.4.1 refuses the step render or analyse "
+       "... not written'). When an earlier version of ImProc made the outputs, ImProc 1.4.1 or later refuses the step render or analyse "
        "alone: run the steps catalog,convert,render,analyse then, with the source files in place",
     2: "wrong command line, or work_dir inside the code folder; nothing was checked",
 }
@@ -127,7 +132,7 @@ CHECK_SOURCES_CODES = {
 CODES = {"check_sources": CHECK_SOURCES_CODES, "catalog": PIPELINE_CODES, "convert": PIPELINE_CODES,
          "verify_output": VERIFY_OUTPUT_CODES, "verify_series": VERIFY_SERIES_CODES, "qa": QA_CODES}
 PIPELINE_KINDS = ("catalog", "convert")
-# How the line begins with which a check of ImProc gives its result (1.3.1 to 1.4.1). Without it exit code 1 is not the code of the
+# How the line begins with which a check of ImProc gives its result (1.3.1 to 1.4.2). Without it exit code 1 is not the code of the
 # check: it is also that of Python and Java for an error, and on Windows that of a process stopped from outside
 RESULT_LINES = {"verify_output": "verify: ", "check_sources": "check_sources: ", "qa": ("qa_full_run: ", '{"scope"'),
                 "verify_series": ("VERIFIED: ", "NOT VERIFIED: ")}
@@ -138,6 +143,8 @@ READ_ERROR = ("not verified: the check stopped before its end (the last lines of
               "error), so the OME-TIFF was not shown to be equal to its source. The cause can be an output folder that cannot be "
               "written, or an OME-TIFF that is damaged or cut short (mostly with ImProc 1.3.1: later versions nearly always give a "
               "verdict for such a file). improc_verify_output compares the OME-TIFF with its manifest")
+SUPERSEDED_TOO = (". With include_superseded every earlier manifest is checked in full, so a file that a later run replaced counts as CHANGED "
+                  "or MISSING too, which is no damage. The check without it tells whether the present files are as they were made")
 NOT_LISTED = (". NOT CHECKED: {n} OME-TIFF(s) that no manifest in this folder lists (see ome_tiffs_not_checked), for example of a "
               "run that was stopped before it wrote its manifest, of another program, or listed in the manifest of a folder above "
               "this one. This check says nothing about them; improc_verify_series compares one of them with its source")
@@ -180,9 +187,9 @@ WINDOWS_FAULTS = {
 # What Java says before it ends the process; on Windows that is then exit code 1, which is also ImProc's for a failed item
 JAVA_CRASHED = ("A fatal error has been detected by the Java Runtime Environment",
                 "There is insufficient memory for the Java Runtime Environment to continue")
-JPEG_XR = "jxrjava"                # the library in which Java can end for a damaged .czi file (known issue 257 of ImProc 1.4.1)
+JPEG_XR = "jxrjava"                # the library in which Java can end for a damaged .czi file (known issue 257 of ImProc 1.4.2)
 JPEG_XR_TEXT = (". The console names the library jxrjava, which reads .czi files that were stored with JPEG XR: a damaged file "
-                "of this kind can end Java. Known issue 257 of ImProc 1.4.1 says how to find the file")
+                "of this kind can end Java. Known issue 257 of ImProc 1.4.2 says how to find the file")
 JAVA_ENDED = ("CRASHED: Java ended the process, for an error in it or because the memory ran out, not ImProc (exit code 1; see "
               "console_tail)")
 NO_REASON = ("the process ended with exit code 1, and ImProc gave no reason for it: most likely it was stopped from outside, on "
@@ -193,6 +200,8 @@ OWN_STOP = "catalog stopped: "
 # ImProc refuses some runs, or a step of them (since 1.4.0): why, and what to do, stands in this line and not in its last one. So
 # it is with a table that it could not replace (since 1.4.1)
 STOP_LINE = re.compile(r"(\[[^]]*\] )?(STOPPED: .*|ERROR earlier_images\.csv in .*)")
+RUN_LOG_NOTE = ("lines of every run in this log, the oldest first, with the times of this computer: an ERROR of an earlier run can have been "
+                "put right since. A run begins with a line 'lmproc <version> git'. series_status gives the present state")
 # with this table, for ImProc says that one is out of date only in the run in which it could not replace it
 EARLIER_IMAGES_NOTE = (
     "as the last run with the step catalog, convert or report left it. Before anything is deleted by it, look into run.log "
@@ -218,11 +227,15 @@ CHECK_ENDED = (". This is not a result: run the check again. Nothing is known ab
 WARNS = re.compile(r"(\[[^]]*\] )* *(improc: )?WARNING\b|.*\. WARNING: ")
 STEP_WARNS = re.compile(r"(\[[^]]*\] )* *WARNING( [a-z]+)?: ")                # of a whole step, not of one file or series
 # What a check says beside its result, whatever its exit code is (most of it since ImProc 1.4.1)
-CHECK_WARNS = re.compile(r"WARNING |qa_full_run: WARNING: |  WARNING the source: |  pixels of the source: NOT CONFIRMED|"
+CHECK_WARNS = re.compile(r"WARNING[ :]|qa_full_run: WARNING: |  WARNING the source: |  pixels of the source: NOT CONFIRMED|"
                          r"  pixel size [XYZ].*(: NOT C|; the checked file has none)|  time between time points: NOT C|"
                          r"  [^:]+: (channels .*)?not compared: ")
 CHECK_WARNED = (". {n} line(s) of ImProc limit this result (see warnings): pass them on, with what they say is to be done")
 HEAP_MAY_FAIL = "Series of this file may fail with java.lang.OutOfMemoryError"      # none did, if the exit code is 0
+# a table of hashes that is locked or closed to the user: it only saves the reading of the source files. The first is said when it
+# cannot be written (since ImProc 1.4.1), the second when it cannot be read (1.4.1 ends there with an error)
+TABLE_NOT_USED = ("This run compares the source files all the same; a later run reads them again",
+                  "This run reads the source files again to compare them")
 # lines about a source file; not said again in exit_code_meaning when source_check names the file
 IN_THE_RECORDS = ("Compare the file with the one that the microscope saved", "It is converted all the same")
 # Each reason for which plain_success is false beside exit code 0 stands in exit_code_meaning behind this mark, with its key.
@@ -232,7 +245,7 @@ WARNED = (NOT_PLAIN + "ImProc gave {n} warning(s), which the exit code does not 
           "figures or tables of this run or of an earlier one can be wrong or not there. Pass on what the lines say, and "
           "what to do about it")
 OTHER_LINES = ("; of its {total} lines the others are told under source_check, or say that the Java heap can run out, which did "
-               "not happen")
+               "not happen, or that a table of hashes could not be used, which changes no image")
 # ImProc 1.4.1 says it in every run, also in one without the step catalog
 UNDATED = re.compile(r"(\[[^]]*\] )?NOT CONVERTED: (\d+) series .*\bstatus NODATE\b")
 HELD_UNDATED = ("ImProc held back {n} series and did not convert them, because it read no acquisition date from their files "
@@ -241,7 +254,7 @@ CUT_MARK = " [...] "
 CUT_LINES = ("a line with [...] is shortened: names are missing in it, or a part of what it says is to be done. Read the whole "
              "line before you act on it: improc_read_records what=run_log, name=WARNING gives the whole lines")
 # render and analyse make nothing of a series without a verified OME-TIFF, and their exit code does not count it. How
-# ImProc 1.3.1 to 1.4.1 say so:
+# ImProc 1.3.1 to 1.4.2 say so:
 LEFT_OUT = ("NOT rendered because their conversion is not verified", "render: no projection for ", "render: no PNG of ",
             ": not-verified (conversion status ")
 NOTHING_MADE = (NOT_PLAIN + "{which}: there is no current PNG, figure or table of them, and the exit code does not "
@@ -249,8 +262,33 @@ NOTHING_MADE = (NOT_PLAIN + "{which}: there is no current PNG, figure or table o
 OF_ANOTHER_FILE = (". A PNG, figure or table under the name of a series with status RECORD_OF_ANOTHER_SOURCE can show "
                    "the other source file, or an earlier state of this one, and is not to be taken for this series (see "
                    "record_source in improc_read_records what=series_status)")
+# What the catalogue shows against images that are converted all the same. ImProc 1.4.1 does not say it, 1.4.2 in the step catalog only
+DOUBTS = {"other_pixel_sizes": "ANOTHER PIXEL SIZE IN A COPY: for {n} series the catalogue names another source file with the same pixels and "
+                               "another pixel size (see other_pixel_sizes)",
+          "recordings_in_doubt": "RECORDINGS THAT CAN BE INCOMPLETE: {n} .oir files begin with the same file as another one and go on in "
+                                 "other files (see recordings_in_doubt)"}
+DOUBTS["pixel_sizes_not_compared"] = ("PIXEL SIZE OF A COPY NOT COMPARED: ImProc left out {n} source file(s) as copies of another one and did not "
+                                      "look whether they state the same pixel size (see pixel_sizes_not_compared)")
+NOT_THERE_NOW = NOT_PLAIN + ("OUTPUT NOT THERE NOW: {n} series of this run have no verified OME-TIFF now (see series), although the run ended with "
+                             "exit code 0. The output folder can be moved, renamed or not connected, or a run with another "
+                             "configuration and the same output_root put other images in their place")
+PICTURES_ASIDE = (". PICTURES MOVED ASIDE: pictures and tables of images that were converted again lie in _superseded now. The steps "
+                  "render and analyse make new ones, and report writes the tables again")
+NO_BAR_TEXT = ("PNGs that render made without a scale bar; reason says why, for example that no pixel size is known. The exit code does not count "
+               "them (scale_bar_missing.csv in work_dir)")
+BESIDE_TEXT = ("OME-TIFFs in the folders of output_root that the present catalogue does not name: of a source file that is no longer in the "
+               "sources, left out now or named otherwise (see earlier_images), or of another configuration. They stay as they are and are in "
+               "no count; this does not say whether they are good")
+NO_BAR = ". WITHOUT A SCALE BAR: {n} PNG(s) (see pngs_without_scale_bar)"
 EARLIER_IMPROC = NOT_PLAIN + ("ImProc {version} ran, an earlier version that converts some images wrongly without a word (see "
                               "improc_version_problem)")
+# a run without the step catalog: files that the catalogue lacks are not converted, and no count shows it
+EARLIER_CATALOGUE = NOT_PLAIN + ("THE EARLIER CATALOGUE THAT THIS RUN USED LACKS PART OF THE SOURCES: {what}. This run did not look at them "
+                                 "again; improc_read_records with what=overview names them")
+NOT_IN_CATALOGUE = (("unreadable_source_files", "{n} source file(s) that could not be opened"),
+                    ("source_files_without_pixel_data", "{n} source file(s) without their pixel files"),
+                    ("source_files_taken_for_thumbnails", "{n} source file(s) taken for thumbnails"),
+                    ("folders_not_read", "{n} folder(s) that were not searched"))
 LEFT_OUT_UNKNOWN = NOT_PLAIN + "what the catalogue left out is not known: a table cannot be read (see not_taken_in_unknown)"
 # what source_check names beside exit code 0 when no run converted it, for example of an earlier run
 CHECK_REASONS = {"incomplete": "{n} source file(s) were incomplete, or not convertible as they are, when a run with convert "
@@ -317,24 +355,29 @@ RIGHT_IMAGES_SINCE = (1, 4, 1)
 FAULT_OF_EARLIER_VERSIONS = (
     "ImProc before 1.4.1 converts some images wrongly with the status ok: with a wrong pixel size and scale bar, for example "
     "PALM images in Zeiss .czi files, with wrong pixels, for example some tile scans in Leica .lif files, or with a wrong time "
-    "and sometimes a wrong date, as Zeiss .lsm images (the KNOWN_ISSUES.md of ImProc 1.4.1 names the cases). Install ImProc "
-    "1.4.1 before you convert. When an earlier version has converted images already, read docs/UPGRADING.md of ImProc 1.4.1 "
-    "first: it says what to do with them, and with Zeiss .lsm images also what to do before ImProc 1.4.1 runs")
+    "and sometimes a wrong date, as Zeiss .lsm images (the KNOWN_ISSUES.md of ImProc 1.4.2 names the cases). Install ImProc "
+    "1.4.2 before you convert. When an earlier version has converted images already, read docs/UPGRADING.md of ImProc 1.4.2 "
+    "first: it says what to do with them, and with Zeiss .lsm images also what to do before ImProc 1.4.2 runs")
+# What 1.4.1 gets wrong without saying so and 1.4.2 does not. It needs a damaged source file, so a run of 1.4.1 can be a plain success
+FAULT_OF_141 = (
+    "From undamaged files both give images with the same pixels, pixel sizes and scale bars. From a .czi or .lsm that lost some "
+    "bytes among its pixels, ImProc 1.4.1 can make an image with shifted pixels and the status ok; 1.4.2 refuses such a file and, in "
+    "its next run with the step convert, sets that image aside. Install ImProc 1.4.2 (docs/UPGRADING.md there, entries 160 to 169, 210 and 211)")
 # of series whose record says ok: a record of such a version cannot say whether its image is right
 EARLIER_RECORDS = (
     "status ok, converted by an ImProc before 1.4.1, which gives some images a wrong pixel size and scale bar, wrong pixels or "
     "a wrong time or date, without a word: these records do not say whether theirs is right (where one holds "
-    "pixel_size_compared_later, it says what ImProc 1.4.1 has found for the pixel size in X since, and nothing about the "
-    "distance between the planes or the pixels). The docs/UPGRADING.md of ImProc 1.4.1 says what to do with such images; "
+    "pixel_size_compared_later, it says what a later ImProc has found for the pixel size in X since, and nothing about the "
+    "distance between the planes or the pixels). The docs/UPGRADING.md of ImProc 1.4.2 says what to do with such images; "
     "follow it. In short: put the source files in place (without them do not run the catalogue step); with Zeiss .lsm images, "
-    "and only if ImProc 1.4.1 has not run its catalogue step here yet, run steps=catalog once more with the earlier version "
-    "(entry 100 there; never after it); run ImProc 1.4.1 with steps=convert alone, and keep the names in its warnings and in "
+    "and only if no ImProc 1.4.1 or later has run its catalogue step here yet, run steps=catalog once more with the earlier version "
+    "(entry 100 there; never after it); run ImProc 1.4.2 with steps=convert alone, and keep the names in its warnings and in "
     "the lines NOT ACCEPTED and ERROR of run.log (improc_read_records what=run_log), because after a new catalogue it no "
     "longer says of every image made from a file that it refuses that it is wrong; with Zeiss .lsm images, run steps=catalog "
     "alone next and look into sessions.csv, where a row can have lost its confirmed names; then run the steps that you use, "
     "catalog and convert among them. An image that was right keeps its record, and is counted here also after that. Only "
     "series of the present catalogue are counted: an image whose source file is gone or refused is not in a new one, although "
-    "its record can still say ok. Where the time allows it, a conversion with ImProc 1.4.1 into a new output folder leaves no "
+    "its record can still say ok. Where the time allows it, a conversion with ImProc 1.4.2 into a new output folder leaves no "
     "such doubt")
 OLD_NOT_SELECTED = (". Verified series that an ImProc before 1.4.1 converted and this run did not select: {n}. A line under "
                     "warnings can name some of them as wrong. That the others are right, this answer does not say: such a version "
@@ -342,14 +385,14 @@ OLD_NOT_SELECTED = (". Verified series that an ImProc before 1.4.1 converted and
                     "improc_read_records what=overview, converted_by_earlier_version). The step report takes every series of the "
                     "catalogue: when ImProc says 'report' in its line of exit code 1, one of them can be the reason, and "
                     "improc_read_records what=conversion_log shows it (column status, for example WRONG_PIXEL_SIZE)")
-# In a line of ImProc 1.4.1 on images that an earlier version converted. Their records say it only when a run with the step
+# In a line of ImProc 1.4.1 and later on images that an earlier version converted. Their records say it only when a run with the step
 # convert found that the source file is gone
 WRONG_SIZE_LINE = f"status {records.WRONG_PIXEL_SIZE}"
 WRONG_SIZES = (". WRONG PIXEL SIZES: ImProc names images to which an earlier version gave a wrong pixel size (status "
                f"{records.WRONG_PIXEL_SIZE}, see warnings); where X is wrong, the scale bar is, too. The record of such an image "
                "can still say ok, and it is then counted as verified under series: do not use these images, or a picture of "
                "them, until ImProc has converted them again")
-# In a line of ImProc 1.4.1 before render, analyse and report. Until the step report has run, only this line says it
+# In a line of ImProc 1.4.1 and later before render, analyse and report. Until the step report has run, only this line says it
 REPLACED_LINE = "is not the file that was converted: it was changed or replaced since"
 REPLACED_SOURCES = (". SOURCE FILES CHANGED: ImProc names images whose source file was changed or replaced after they were "
                     "converted (see warnings). It counts them as not converted and makes no picture, figure or table of them. "
@@ -361,10 +404,32 @@ REPLACED_SOURCES = (". SOURCE FILES CHANGED: ImProc names images whose source fi
 VERSION_LINE = re.compile(r"(\[[^]]*\] )?lmproc (\d\S*) git ")
 
 
+# How to cite ImProc, as NOTICE, CITATION.cff and README.md say it (tests/test_citation.py compares them). The DOI covers all versions
+CITATION = ("Perovich, R. J. (2026). ImProc: checked, repeatable processing of light- and electron-microscopy image data (Version "
+            "{version}) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24947971")
+CITATION_NOTE = ("the author asks that published work cite ImProc, with the version that made the images, and name {server} as the "
+                 "way ImProc was run. {which}This is a request, not a condition of the licence")
+KEPT_IMAGES = ("Images that this run kept from an earlier one can be of another version: the record of each names it "
+               "(improc_version in improc_read_records what=series_status). ")
+
+
+def citation(version: str, server: str | None, which: str = "") -> dict:
+    """The reference to ImProc of this version. `server`: the version of this server that started the run, None: not recorded."""
+    name = "this server (improc-mcp" + (f" {server})" if server else ")")
+    return {"reference": CITATION.format(version=version), "note": CITATION_NOTE.format(server=name, which=which)}
+
+
 def has_the_fault(version: str) -> bool:
     """Whether this version of ImProc is known to convert some images wrongly with the status ok."""
     number = re.match(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", version)       # "1.4" is 1.4.0, "1.4.1rc1" counts as 1.4.1
     return bool(number) and tuple(int(n or 0) for n in number.groups()) < RIGHT_IMAGES_SINCE
+
+
+def doubts_of_the_catalogue(work: str) -> dict:
+    """What the present catalogue says against images that are converted all the same: the keys of DOUBTS that there are."""
+    found = {"other_pixel_sizes": records.other_pixel_sizes(work), "pixel_sizes_not_compared": records.sizes_not_compared(work),
+             "recordings_in_doubt": records.recordings_in_doubt(work)}
+    return {key: part for key, part in found.items() if part}
 
 
 def other_version(version: str) -> str:
@@ -374,6 +439,8 @@ def other_version(version: str) -> str:
         text += f" (it was tested with {version} too)"
     if has_the_fault(version):
         text += ". " + FAULT_OF_EARLIER_VERSIONS
+    elif version == "1.4.1":
+        text += ". " + FAULT_OF_141
     return text
 
 
@@ -389,8 +456,17 @@ HAS_IMPROC = ("import importlib.util as u, sys; "
 
 
 def not_yet(job: dict, err: OSError) -> bool:
-    """Whether the console output is not there because the job has not written any: it has not reported (its `note` says so)."""
-    return isinstance(err, FileNotFoundError) and job["state"] == RUNNING and bool(job.get("note"))
+    """Whether the console output is not there because the job has not written any: it has not reported (its `note` says so), or its
+    command was never started."""
+    return isinstance(err, FileNotFoundError) and (job["state"] == RUNNING and bool(job.get("note"))
+                                                   or job["state"] == FINISHED and job.get("exit_code") is None)
+
+
+def pngs_without_a_bar(work: str) -> dict:
+    """The rows of scale_bar_missing.csv, {} when there is none."""
+    rows = records.table_rows(os.path.join(work, "scale_bar_missing.csv"))
+    return {"meaning": NO_BAR_TEXT, "pngs_total": len(rows),
+            "pngs": [{"png": r.get("png"), "reason": r.get("reason")} for r in rows[:20]]} if rows else {}
 
 
 class Refused(Exception):
@@ -557,6 +633,18 @@ class Api:
         return next((j["job_id"] for j in self._jobs_on(job["work_dir"])
                      if j["job_id"] > job["job_id"] and j["kind"] in PIPELINE_KINDS and not ran_nothing(j)), None)
 
+    def _beside(self, job: dict) -> str | None:
+        """Another run of this server that wrote into the same output_root while this one ran, with a work_dir of its own."""
+        def key(j, name):
+            return os.path.normcase(os.path.realpath(j.get(name) or ""))
+        begin, end = records.started(job.get("started_utc")), records.started(job.get("ended_utc"))
+        for j in self.jobs.list():
+            if (j["kind"] == "convert" and j["job_id"] != job["job_id"] and key(j, "output_root") == key(job, "output_root")
+                    and key(j, "work_dir") != key(job, "work_dir") and not ran_nothing(j) and records.started(j.get("started_utc")) < end
+                    and (j["state"] == RUNNING or records.started(j.get("ended_utc")) > begin)):
+                return j["job_id"]
+        return None
+
     def _start(self, kind: str, command: list, wait_seconds: float, work_dir: str | None = None, **details):
         begun = time.monotonic()
         self._needs_improc()
@@ -580,7 +668,8 @@ class Api:
                 details.update(run_log=log, run_log_offset=os.path.getsize(log) if os.path.isfile(log) else 0,
                                tables_before=table_stamps(work_dir),
                                manifests_before=manifest_stamps(work_dir, details["output_root"]))
-        job = self.jobs.start(kind, command, details)
+        # the server that answers later can be another version than the one that starts the job
+        job = self.jobs.start(kind, command, {"improc_mcp_version": __version__, **details})
         # the checks above are part of the time that the client waits
         return self.job_result(job["job_id"], wait_seconds=float(wait_seconds) - (time.monotonic() - begun))
 
@@ -606,7 +695,10 @@ class Api:
         elif state == CANCELLED:
             out["exit_code_meaning"] = "cancelled on request; failed." + (
                 " This is not a result: nothing is known from it" if kind != "convert" else FORCED_TEXT if forced else
-                " Series that were in work count as failed and are converted again by the next run")
+                " Series that were in work count as failed and are converted again by the next run" + (
+                    ". A stop during render or analyse leaves the converted images as they are; pictures, figures and tables that were "
+                    "not finished then are made by the next run with these steps (improc_qa names the series without them)"
+                    if {"render", "analyse", "analyze"} & {step.strip() for step in str(job.get("steps", "")).split(",")} else ""))
         else:
             out["exit_code_meaning"] = job.get("error", "") + (
                 FORCED_TEXT if forced and not job.get("command_still_runs") else "")
@@ -629,6 +721,8 @@ class Api:
                 out["warnings"] = {"lines_total": len(said), "lines": said[:20]}
                 out["exit_code_meaning"] += CHECK_WARNED.format(n=len(said))
         if kind == "verify_output" and state == FINISHED:
+            if code == 1 and "--include-superseded" in (job.get("command") or []):
+                out["exit_code_meaning"] += SUPERSEDED_TOO
             busy = code in (0, 1) and self._what_was_not_checked(job, out)
             notes = [middle_out(line) for line in console or () if line.startswith(("NOTE: ", "NOT CHECKED: "))]
             if notes:                                      # since ImProc 1.4.0
@@ -736,6 +830,10 @@ class Api:
         if not found:                                   # it ended before it said so, or its console cannot be read just now
             return
         out["improc_version"] = found[0]
+        if job["kind"] == "convert" and job["state"] == FINISHED and job.get("exit_code") in (0, 1):
+            out["citation"] = citation(found[0], job.get("improc_mcp_version"), KEPT_IMAGES)
+        if found[0] == "1.4.1" and job["kind"] == "convert":        # a note only: plain_success stays as it is
+            out["improc_version_note"] = f"this run was made with ImProc 1.4.1. {FAULT_OF_141}"
         if not has_the_fault(found[0]):
             return
         out["improc_version_problem"] = f"this run was made with ImProc {found[0]}. {FAULT_OF_EARLIER_VERSIONS}"
@@ -769,7 +867,7 @@ class Api:
             out["exit_code_meaning"] += WRONG_SIZES
         if any(REPLACED_LINE in line for line in said):
             out["exit_code_meaning"] += REPLACED_SOURCES
-        total, said = len(said), [line for line in said if HEAP_MAY_FAIL not in line]
+        total, said = len(said), [line for line in said if not any(text in line for text in (HEAP_MAY_FAIL, *TABLE_NOT_USED))]
         if not out["ok"] or not said:
             return
         self._no_plain_success(out)
@@ -880,6 +978,7 @@ class Api:
             out["plain_success"] = None if out["ok"] else False                 # the records cannot say it (any more)
         else:
             since = records.start_of(job)
+            ended = records.started(job.get("ended_utc")) if state != RUNNING else 0          # later records are of another run
             mine, older, waiting, outside, none = [], [], 0, 0, 0
             for e in entries:
                 if e["status"] == records.NO_RECORD:
@@ -892,6 +991,8 @@ class Api:
                       and records.written_since(e, *busy)):
                     waiting += 1          # written for every series of a file before the first one is converted
                     e["waits"] = True
+                elif ended and records.written_since(e, ended):
+                    older.append(e)       # not of this job either: a later run wrote it
                 else:
                     mine.append(e)
             if state == RUNNING and converts:
@@ -925,7 +1026,11 @@ class Api:
                                   "(OUTPUT_MISSING) or has another number of bytes than the record says "
                                   "(OUTPUT_CHANGED), and those of another source file or, as the step report found, of "
                                   "an earlier state of it (RECORD_OF_ANOTHER_SOURCE)")
-                if converts and state != RUNNING and not stale:
+                beside = self._beside(job) if converts and state != RUNNING and not stale else None
+                if beside:
+                    series["note"] += (f". Which records this job wrote is not known: job {beside}, with another work_dir, wrote into the same "
+                                       "output_root at the same time. Use one output_root for each configuration")
+                elif converts and state != RUNNING and not stale:
                     series["records_written_by_this_job"] = records.count_status(mine)["by_status"]
                     series["note"] += (". records_written_by_this_job is the part of them that is new since the job "
                                        "started: a series that ImProc took as already done gets no new record, and one whose new "
@@ -1053,7 +1158,26 @@ class Api:
                 if left:
                     other = any(e["status"] == records.OTHER_SOURCE for e in selected(entries, job["command"]))
                     out["exit_code_meaning"] += NOTHING_MADE.format(which=which) + (OF_ANOTHER_FILE if other else "")
-            wrong = bool(check or faults or left or replaced)
+            gone = 0
+            if converts and out["ok"] and not stale:
+                try:
+                    gone = sum(1 for e in selected(entries, job.get("command") or []) if not e.get("source_replaced") and e["status"] not in (
+                        records.VERIFIED, *records.OUTPUT_FAULTS, records.UNREADABLE, records.OUTSIDE))
+                except re.error:                       # ImProc refuses such an expression
+                    pass
+                if gone:
+                    out["exit_code_meaning"] += NOT_THERE_NOW.format(n=gone)
+            wrong = bool(check or faults or left or replaced or gone)
+            if converts and state == FINISHED and self._said(job, "of the earlier conversion of "):
+                out["exit_code_meaning"] += PICTURES_ASIDE
+            if "render" in steps and state == FINISHED and code in (0, 1) and not stale:
+                try:
+                    bare = pngs_without_a_bar(work)
+                except records.RecordError:
+                    bare = {}
+                if bare:
+                    out["pngs_without_scale_bar"] = bare
+                    out["exit_code_meaning"] += NO_BAR.format(n=bare["pngs_total"])
             out["plain_success"] = (None if out["ok"] and (stale or (unread or unseen) and not wrong)
                                     else out["ok"] and not wrong)
 
@@ -1062,6 +1186,20 @@ class Api:
         except records.RecordError as err:
             found = {"not_taken_in_unknown": str(err)}
         out.update(found)
+        # an image is no better after a run without the step catalog
+        try:
+            doubts = doubts_of_the_catalogue(work)
+        except records.RecordError as err:
+            doubts = {}
+            if out["ok"] and not stale:
+                found.setdefault("not_taken_in_unknown", str(err))
+                out["not_taken_in_unknown"] = found["not_taken_in_unknown"]
+        out.update(doubts)
+        # also after a later run, as long as the catalogue is the one of this job
+        if doubts and out["ok"] and (not stale or after and all(after.get(n) == now[n] for n in ("catalog_files.csv", "catalog_series.csv"))):
+            out["plain_success"] = False
+            for key, part in doubts.items() if state == FINISHED else ():
+                out["exit_code_meaning"] += NOT_PLAIN + DOUBTS[key].format(n=part.get("series_total") or part.get("source_files_total"))
         # images that are not converted although exit code 0 can stand beside them
         missed = [(n, what, key) for n, what, key in (
             (found.get("series_without_a_date", {}).get("series_total", 0),
@@ -1079,6 +1217,18 @@ class Api:
         if "not_taken_in_unknown" in found and out["ok"] and out["plain_success"] is not None:
             out["plain_success"] = False
             out["exit_code_meaning"] += LEFT_OUT_UNKNOWN
+        if out["ok"] and not stale and "catalog" not in steps and "not_taken_in_unknown" not in out:
+            try:
+                earlier = records.not_taken_in(work, ("catalog_files.csv", "access_denied.csv"))
+            except records.RecordError as err:
+                earlier = {}
+                out["exit_code_meaning"] += LEFT_OUT_UNKNOWN
+                out.update(not_taken_in_unknown=str(err), plain_success=False)
+            lacks = "; ".join(text.format(n=earlier[key].get("source_files_total") or earlier[key].get("folders_total"))
+                              for key, text in NOT_IN_CATALOGUE if key in earlier)
+            if lacks:
+                out["plain_success"] = False
+                out["exit_code_meaning"] += EARLIER_CATALOGUE.format(what=lacks)
         if missed and state == FINISHED and code in (0, 1):
             nothing_else = code == 1 and out.get("series", {}).get("to_convert") == 0
             out["exit_code_meaning"] += (
@@ -1137,6 +1287,8 @@ class Api:
                 problems.append(wrong)
         out["ok"] = not problems
         out["problems"] = problems
+        if probe.get("improc_version"):
+            out["citation"] = citation(probe["improc_version"], __version__)
         if not out["java_and_bioformats_present"]:
             out["consequence"] = ("catalogue, conversion and the check of one series need Java and Bio-Formats "
                                   "and end with exit code 2 without them; the check of an output folder against "
@@ -1231,7 +1383,9 @@ class Api:
             os.remove(path)
             raise
         return {"ok": True, "config_file": path, **values,
-                "note": "every other setting is ImProc's default from its template; read the file before a run. "
+                "note": "every other setting is ImProc's default from its template; read the file before a run. No tool changes a "
+                        "configuration: a person edits the file for any other setting. Give each configuration an output_root of its "
+                        "own: two that share one can replace each other's images. "
                         "ImProc itself checks the configuration when it starts and refuses with exit code 2."}
 
     @staticmethod
@@ -1405,6 +1559,8 @@ class Api:
         while job["state"] in (RUNNING, LOST) and time.monotonic() < end:
             time.sleep(0.25)
             job = self.jobs.get(job_id)
+        if job["state"] == RUNNING:
+            return {**self._describe(job, 15), "cancel_note": "the stop was asked for and has not been carried out yet: ask for the state again"}
         if job["state"] == LOST and self._goes_on(job):
             job.update(command_still_runs=True, error=(
                 f"The command still runs ({lock_text(job['lock_file'])}), but the process that watches it does not "
@@ -1433,6 +1589,41 @@ class Api:
                 "improc_job_status counts the results of this job alone")}
         return out
 
+    def _images_beside(self, output_root, entries: list) -> list:
+        """The OME-TIFFs in the folders of output_root that the present catalogue does not name."""
+        # the images lie in <output_root>/<folder>/tif
+        inner = sorted({"tif", *(os.path.basename(os.path.dirname(e["ome_tiff"])) for e in entries if e.get("ome_tiff"))})
+        known, found = {os.path.normcase(os.path.realpath(e["ome_tiff"])) for e in entries if e.get("ome_tiff")}, []
+        try:
+            folders = sorted(e.path for e in os.scandir(output_root) if e.is_dir() and e.name != "_superseded")
+        except (OSError, TypeError):
+            return []
+        for at in (os.path.join(folder, name) for folder in folders for name in inner):
+            try:
+                if self.roots.contains(at):
+                    found += [os.path.join(at, n) for n in sorted(os.listdir(at)) if n.endswith(".ome.tif")
+                              and os.path.normcase(os.path.realpath(os.path.join(at, n))) not in known]
+            except OSError:
+                continue
+        return found
+
+    def _older_than_the_images(self, work: str, table: str) -> str:
+        """What to say of a table of the steps report, analyse or qa: it can be older than the images."""
+        made = records.modified(table)
+        note = "written by an earlier step (for conversion_log: report): it describes the state when that step last ran"
+        try:
+            entries = records.series_status(work, self.roots)
+        except (records.RecordError, OSError):
+            return note
+        new = sum(1 for e in entries if records.written_since(e, made))
+        if new:
+            note += (f". OUT OF DATE: {new} conversion record(s) are newer than this table, so what it says of their images, also their "
+                     "pixel size, can be wrong now. series_status and series_record give the present state; the step report writes "
+                     "conversion_log again")
+        elif records.modified(os.path.join(work, "catalog_series.csv")) > made + 1:
+            note += ". The catalogue is newer than this table: series can be missing in it, or stand in it and not in the catalogue"
+        return note
+
     def _read(self, config_file: str, work: str, what: str, name: str | None, offset: int, limit: int,
               full: bool) -> dict:
         reports = os.path.join(work, "reports")
@@ -1448,6 +1639,13 @@ class Api:
                 entries = records.series_status(work, self.roots)
                 out["series"] = records.count_status(entries)
                 out.update(by_earlier_version(entries))
+                bare = pngs_without_a_bar(work)
+                if bare:
+                    out["pngs_without_scale_bar"] = bare
+                others = self._images_beside(self._config(config_file)[1].get("output_root"), entries)
+                if others:
+                    out["ome_tiffs_not_in_the_catalogue"] = {"meaning": BESIDE_TEXT, "files_total": len(others), "files": others[:20]}
+                out.update(doubts_of_the_catalogue(work))
                 check = records.source_check(work, entries)
                 if check:
                     out["source_check"] = check
@@ -1488,7 +1686,9 @@ class Api:
                     if what == "failed_outputs" else
                     "files that a later run replaced or moved aside and ImProc kept (folders _superseded). They are not "
                     "the current output. Of an analysis with an output folder of its own (analysis.output_root) they are "
-                    "not listed here")
+                    "not listed here. Before any of them is deleted: a file named <time>_<number>__improc_manifest.json holds the "
+                    "checksums of files that later runs did not make again. Without it improc_verify_output can no longer check "
+                    "these: keep every one")
             return records.fit({"folders": folders, "files_total": len(files), "offset": offset, "note": note,
                                 "files": [{"path": f, "bytes": size(f)}
                                           for f in files[offset:offset + limit]]}, "files", len(files))
@@ -1531,7 +1731,11 @@ class Api:
                                               "that was cancelled or stopped by an error, it is not there either: let a run "
                                               "with one of these steps come to its end, then ask again")
             table = records.read_table(path, offset, limit)
-            return {**table, "note": EARLIER_IMAGES_NOTE} if what == "earlier_images" else table
+            if what == "earlier_images":
+                table["note"] = EARLIER_IMAGES_NOTE
+            elif what in ("conversion_log", "report_table"):
+                table["note"] = self._older_than_the_images(work, path)
+            return table
         if what == "run_log":
             path = os.path.join(work, "run.log")
             if not os.path.isfile(path):
@@ -1539,7 +1743,7 @@ class Api:
             if name:
                 with open_to_read(path, encoding="utf8", errors="replace") as fh:
                     lines = [line.rstrip("\n") for line in fh if name in line]
-                return records.fit({"file": path, "lines_with": name, "lines_total": len(lines), "offset": offset,
+                return records.fit({"file": path, "lines_with": name, "note": RUN_LOG_NOTE, "lines_total": len(lines), "offset": offset,
                                     "lines": lines[offset:offset + limit]}, "lines", len(lines))
             lines = read_tail(path, limit)
             kept = records.last_that_fit(lines)

@@ -73,11 +73,18 @@ def test_table_of_an_earlier_catalogue_is_not_this_jobs(site):
     assert "unreadable_source_files" not in old and "UNREADABLE" not in old["exit_code_meaning"]
     assert not any(key.startswith("tables_") for key in old)
 
-    # a run without the catalogue step has no part in what the catalogue could not open
+    # a run without the catalogue step has no part in what the catalogue could not open: it says so, and is no plain success
     cut(site)
     assert "unreadable_source_files" in site.api.catalog(site.config, wait_seconds=WAIT)
     only = site.api.convert(site.config, steps="convert", wait_seconds=WAIT)
     assert only["ok"] and "unreadable_source_files" not in only and "catalogue_note" not in only["series"]
+    assert only["plain_success"] is False and "LACKS PART OF THE SOURCES: 1 source file(s) that could not be opened." in \
+        only["exit_code_meaning"]
+    only = site.api.convert(site.config, steps="render", wait_seconds=WAIT)               # nor has one without convert
+    assert only["ok"] and only["plain_success"] is False and "LACKS PART OF THE SOURCES: 1 source" in only["exit_code_meaning"]
+    os.remove(os.path.join(site.data, "cut.fake"))
+    assert site.api.catalog(site.config, wait_seconds=WAIT)["ok"]
+    assert site.api.convert(site.config, steps="convert", wait_seconds=WAIT)["plain_success"] is True
 
 
 def test_a_run_that_did_not_start_names_no_file(site, monkeypatch):

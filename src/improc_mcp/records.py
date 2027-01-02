@@ -7,6 +7,7 @@ import csv
 import datetime as dt
 import io
 import json
+import math
 import ntpath
 import os
 import re
@@ -98,13 +99,13 @@ KEPT_TEXT = ("files that this job refused and that have series with status ok al
 LOOK_AT_TEXT = ("status ok, but not a plain success, which the exit code does not say: ImProc marked the source file of "
                 "these series ({marks}). Planes, mostly the last ones, can be missing or wrong although every check of the "
                 "conversion passed. Compare these files with the ones the microscope saved before the OME-TIFFs are used. "
-                "When one was copied again, run catalog,convert with force=true and match (a pattern for the path of the "
+                "When one was copied again, run catalog,convert with force=true and match (a regular expression for the path of the "
                 "source file), then the other steps: without force ImProc keeps the image when the new copy has the size and "
                 "the time of the damaged one. All this is said of the series counted in series_ok_total. A file under "
                 "source_files of which no series is counted there was marked when source_checks.csv was written; its series "
                 "have no verified OME-TIFF, or one that was made from the file in another state, or by an earlier version of "
                 "ImProc that did not find this")
-# ImProc 1.4.1 checks every file of a .czi recording that ZEN divided into several, and says what it found in one of them of the
+# ImProc 1.4.1 and later checks every file of a .czi recording that ZEN divided into several, and says what it found in one of them of the
 # file that stands for the recording. How it names the other one, and what the texts about marked and refused files add then
 OTHER_PART = ", another file of the same recording"
 OTHER_PART_TEXT = (". A .czi recording was divided into several files here, and the damaged file can be another one than the file "
@@ -146,7 +147,7 @@ THUMBNAIL_TEXT = ("vendor files in which ImProc found nothing but 8-bit colour i
                   "itself was cut short. It is NOT converted, and the exit code does not count it. "
                   + SAME_NAME)
 PHOTOS = ("no image is made of it", "there is none in the output")      # in the reason of a .czi whose scans are converted
-PHOTOS_TEXT = ("photos of the slide or of its label in .czi files of which ImProc 1.4.1 makes no image: Bio-Formats does not give "
+PHOTOS_TEXT = ("photos of the slide or of its label in .czi files of which ImProc makes no image since version 1.4.1: Bio-Formats does not give "
                "them, or gives them not as the file holds them, or nothing shows that it gives the whole photo (reason says "
                "which; catalog_files.csv). The scans of the files are catalogued as usual, and the step catalog does not count "
                "the photos in its exit code. A photo that is a series marked to convert gets the status REFUSED_CUT_PHOTO, and "
@@ -167,18 +168,48 @@ TOO_LONG_TEXT = ("series that ImProc holds back because a path of their outputs 
 SKIPPED_TEXT = ("how many series the catalogue leaves out by a rule (catalog_series.csv, column action); they are not "
                 "converted and are in no count of series. skip:thumbnail = a small 8-bit colour image beside other images: since "
                 "ImProc 1.4.1 one in a .vsi (it can be a real one) or a photo of the slide or label in a .czi; before, one in "
-                "any file (it can be a real one, and version 1.4.1 converts it unless it is one of these two), skip:lasx_derived "
+                "any file (it can be a real one, and version 1.4.1 and later ones convert it unless it is one of these two), skip:lasx_derived "
                 "= a product of an analysis in LAS X, skip:duplicate-series = a series with the same pixels in another file "
-                "stands for it (which can itself be held back or fail), skip:class-not-in-include_classes = left out by "
+                "stands for it (which can itself be held back or fail, or state another pixel size: see other_pixel_sizes), skip:class-not-in-include_classes = left out by "
                 "include_classes in the configuration")
+# in the column duplicate_check of catalog_series.csv, since ImProc 1.4.2; and in the answers for 1.4.1
+OTHER_SIZE = "same pixels, but another pixel size than "
+OTHER_SIZE_TEXT = ("two source files hold the same pixels and state different pixel sizes. ImProc converts one of the two, with its own "
+                   "size, and leaves the other one out as a copy (catalog_series.csv, action skip:duplicate-series). Nothing in the records "
+                   "tells which size is right: the pixel size and the scale bar of the converted image can be wrong. Compare both with the "
+                   "microscope or its software. When the size of the converted file is the wrong one, name that file, with its whole path, in "
+                   "exclude_files of the configuration (a person edits it: no tool does) and "
+                   "run the steps catalog,convert, then the others. The image that was made from it stays in its folder and is in no "
+                   "count after that: do not use it")
+# ImProc takes two files of the kinds with pixel files of their own (.vsi, .oif) for copies when these are equal, and before 1.5 it does
+# not open the second one
+SAME_PIXEL_FILES, SIZES_COMPARED_SINCE = "same-pixels-different-header", (1, 5)
+SIZE_NOT_KNOWN = "whether it states the same pixel size is not known"
+NOT_COMPARED_TEXT = ("the pixel files of these source files are equal to those of another file that is converted for them, and the files that "
+                     "state the pixel size are not: ImProc left these out as copies and did not compare the pixel sizes. When they "
+                     "are not the same, nothing in the records tells which one is right, and the scale bar of the converted image can be "
+                     "wrong. Compare the pixel size of both in the software of the microscope")
+# the same of the column reason of catalog_files.csv
+OIR_PART = re.compile(r"(.*)_(\d{5})", re.S)          # the files in which <name>.oir goes on: <name>_00001 and so on
+OTHER_FILES = "another .oir begins with the same file and goes on in other files"
+OTHER_FILES_TEXT = ("long .oir recordings go on in further files (<name>_00001 and so on). These begin with the same file as another one "
+                    "in the sources, and their further files are not the same: one of them can lack a file or have one that was cut short, and ImProc 1.4.1 can convert that one and leave the whole one out as a "
+                    "duplicate; 1.4.2 converts both, the incomplete one too. "
+                    "Its image then has black rows, black planes or fewer planes, and its record says ok all the same. Compare the files with "
+                    "those that the microscope saved, copy the incomplete one again or name it, with its whole path, in exclude_files of the configuration "
+                    "(a person edits it: no tool does), then run the steps "
+                    "catalog,convert, then the others. An image that was made from an excluded file stays in its folder and is in no "
+                    "count after that: do not use it")
 BY_RULE = ("other", "derived_tif", "duplicate")       # the classes of catalog_files.csv that ImProc never converts
 FILES_OUT_TEXT = ("how many files the catalogue lists and never converts, by class and by the ending of the name "
                   "(catalog_files.csv, column file_class); the exit code does not count them. other = no file type that ImProc "
                   "takes: it takes .vsi, .lif, .oif, .oib, .oir, .czi, .nd2, .lsm and .ims, so an image in another "
                   "microscope format is here, beside texts and pictures, and since version 1.4.1 every .oif file when the "
                   "configuration says olympus_oif.enabled: false. derived_tif = every .tif and .tiff, taken for an "
-                  "export and not opened. duplicate = another file in the sources holds the same images and stands for this one "
-                  "(it can itself be held back or fail)")
+                  "export and not opened. duplicate = another file in the sources stands for this one, because ImProc found the same "
+                  "content or the same pixels in both (it can itself be held back or fail). It does so also when the two state different pixel sizes, "
+                  "and ImProc 1.4.1 when a long .oir goes on in other files than the other: other_pixel_sizes and recordings_in_doubt name such "
+                  "pairs when the catalogue shows them")
 DENIED_TEXT = ("folders and links in the sources that ImProc did not search; error says why. It could not read the folder, or "
                "it is not there, for example on a network drive that is not connected (access_denied.csv). Or it is a link to "
                "another folder, which ImProc does not follow, or a link that leads to nothing (both here since version 1.4.1). "
@@ -415,6 +446,35 @@ def of_this_series(rec: dict, row: dict) -> bool:
     return have == norm(row.get("path"))
 
 
+def another_file(recorded, now, roots) -> bool:
+    """Whether the source file that a record names is still there beside the one of the catalogue and is not the same file or a copy of it: two
+    configurations with one output_root can give their images the same name. Compared are the size and samples of the bytes, so True
+    is certain; False also stands for "not known"."""
+    if not recorded or not now or recorded == now or not all(os.path.isabs(p) and roots.contains(p) for p in (recorded, now)):
+        return False
+    try:
+        a, b = os.stat(recorded), os.stat(now)
+        if os.path.samestat(a, b):
+            return False
+        key = (recorded, a.st_size, a.st_mtime_ns, now, b.st_size, b.st_mtime_ns)
+        if key not in _COMPARED:
+            _COMPARED[key] = a.st_size != b.st_size
+            if not _COMPARED[key]:
+                part, step = 65536, max(65536, a.st_size // 64)
+                with open(recorded, "rb") as one, open(now, "rb") as two:
+                    for at in (*range(0, a.st_size, step), max(0, a.st_size - part)):
+                        one.seek(at)
+                        two.seek(at)
+                        if one.read(part) != two.read(part):
+                            _COMPARED[key] = True
+                            break
+        return _COMPARED[key]
+    except OSError:
+        return False
+
+
+_COMPARED = {}
+
 # What series_status needs of each conversion record, kept while the file stays as it is: a status call during a run
 # of thousands of series then opens only the records that are new. {path: ((time, size), entry, source and series)}
 _READ = {}
@@ -549,7 +609,7 @@ def series_status(work_dir: str, roots) -> list:
                 entry.update(status=UNREADABLE, record_error=str(err)[:500])
         else:
             found, origin = read[path]
-            if of_this_series(origin, row):
+            if of_this_series(origin, row) and not another_file(origin.get("source"), row.get("path"), roots):
                 entry.update(found)
                 fault = output_fault(row.get("out_tif"), origin.get("output_bytes"), roots) if entry["status"] == VERIFIED else ""
                 # asked before the fault, as in ImProc, which cannot ask when the source file is not there now. The time is the
@@ -595,6 +655,80 @@ def series_status(work_dir: str, roots) -> list:
         if not entry["verified"]:
             entry.pop("record_warning", None)
     return out
+
+
+def _sizes_that_differ(copy: dict, other: dict) -> str:
+    """"X 0.2 um here, 0.1 um there; ..." for two rows of catalog_series.csv; "" when they state the same sizes."""
+    out = []
+    for axis in "xyz":
+        here, there = (row.get(f"physical_size_{axis}_um") or "" for row in (copy, other))
+        try:
+            same = math.isclose(float(here), float(there), rel_tol=1e-6)            # the same number, stored with fewer digits
+        except ValueError:                                                         # one states none
+            same = here == there
+        if not same:
+            out.append(f"{axis.upper()} {here + ' um' if here else 'none'} here, {there + ' um' if there else 'none'} there")
+    return "; ".join(out)
+
+
+def other_pixel_sizes(work_dir: str, shown: int = 20) -> dict:
+    """The series that the present catalogue leaves out as copies although their file states another pixel size than the one that is
+    converted for them; {} when there is none. ImProc says it in duplicate_check since 1.4.2; for 1.4.1 the sizes in the table are
+    compared here."""
+    rows, found, places = table_rows(os.path.join(work_dir, "catalog_series.csv")), [], None
+    for row in rows:
+        said = row.get("duplicate_check") or ""
+        if OTHER_SIZE not in said:
+            said = ""
+            if row.get("action") == "skip:duplicate-series" and row.get("duplicate_of"):
+                if places is None:             # as duplicate_of names a series: by its number, or by its name in a .lif
+                    places = {f"{r.get('path')}::{key}": r for r in rows for key in (r.get("name"), f"s{r.get('series')}")}
+                other = places.get(row["duplicate_of"])
+                sizes = _sizes_that_differ(row, other) if other else ""
+                said = f"{OTHER_SIZE}{other['path']} series {other.get('series')}: {sizes}" if sizes else ""
+        if said:
+            found.append({"source": row.get("path"), "series": row.get("series"), "duplicate_check": said[:1500]})
+    for row in table_rows(os.path.join(work_dir, "catalog_files.csv")):          # a whole file that ImProc 1.5 opened to compare
+        if OTHER_SIZE in (row.get("reason") or ""):
+            found.append({"source": row.get("path"), "series": None, "duplicate_check": row["reason"][:1500]})
+    return {"meaning": OTHER_SIZE_TEXT, "series_total": len(found), "series": found[:shown]} if found else {}
+
+
+def sizes_not_compared(work_dir: str, shown: int = 20) -> dict:
+    """The source files that the present catalogue leaves out as copies because their pixel files are equal, of which ImProc did not compare
+    the pixel size; {} when there is none."""
+    rows = [r for r in table_rows(os.path.join(work_dir, "catalog_files.csv")) if r.get("duplicate_relation") == SAME_PIXEL_FILES]
+    if not rows:
+        return {}
+    said = next((r["catalog_version"] for r in table_rows(os.path.join(work_dir, "catalog_series.csv")) if r.get("catalog_version")), "")
+    number = re.match(r"(\d+)\.(\d+)", said)
+    if number and tuple(map(int, number.groups())) >= SIZES_COMPARED_SINCE:
+        rows = [r for r in rows if SIZE_NOT_KNOWN in (r.get("reason") or "")]
+    return {"meaning": NOT_COMPARED_TEXT, "source_files_total": len(rows),
+            "source_files": [{"path": r.get("path"), "converted_for_it": r.get("canonical_copy")} for r in rows[:shown]]} if rows else {}
+
+
+def recordings_in_doubt(work_dir: str, shown: int = 20) -> dict:
+    """The .oir files of the present catalogue that begin with the same file as another one and go on in other files; {} when there is none.
+    ImProc says it in the column reason since 1.4.2. 1.4.1 compares the first file only and calls one a duplicate of the other: here the
+    further files that the catalogue lists are compared by their number and size."""
+    rows = table_rows(os.path.join(work_dir, "catalog_files.csv"))
+    found = {r["path"]: r["reason"][:1500] for r in rows if OTHER_FILES in (r.get("reason") or "")}
+    first, further = {}, {}
+    for r in rows:
+        path = r.get("path") or ""
+        part = OIR_PART.fullmatch(path)
+        if part:
+            further.setdefault(part[1], {})[part[2]] = r.get("bytes")
+        elif path.lower().endswith(".oir") and r.get("content_sha256"):
+            first.setdefault(r["content_sha256"], []).append(r)
+    for same in first.values():
+        parts = [further.get(r["path"][:-4], {}) for r in same]
+        if any(r.get("file_class") == "duplicate" for r in same) and any(p != parts[0] for p in parts):
+            for r, p in zip(same, parts):
+                found.setdefault(r["path"], f"{OTHER_FILES}: {len(p)} further file(s) here; {r.get('file_class')} in the catalogue")
+    return {"meaning": OTHER_FILES_TEXT, "source_files_total": len(found),
+            "source_files": [{"path": p, "reason": why} for p, why in list(found.items())[:shown]]} if found else {}
 
 
 def not_taken_in(work_dir: str, tables=("catalog_files.csv", "catalog_series.csv", "access_denied.csv"),
